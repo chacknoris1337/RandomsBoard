@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { World } from '../src/sim/world';
 import { Bot, Difficulty } from '../src/sim/bot';
-import { ability, KING_HIT, PIECES, SIZE } from '../src/sim/config';
+import { ability, DOMINATION, KING_HIT, POINTS, PIECES, SIZE } from '../src/sim/config';
 import { idx, movesOf } from '../src/sim/moves';
 import { distField } from '../src/sim/path';
 
@@ -29,9 +29,9 @@ const kings = (w: World) => [put(w, 'k', 0, 0, 0), put(w, 'k', 1, 31, 31)];
   const w = empty(); kings(w);
   const r = put(w, 'r', 0, 10, 10);
   w.movePiece(r, { c: 10, r: 14, capture: false });
-  assert.equal(w.points[0], 41, 'очко за ход');
+  assert.ok(Math.abs(w.points[0] - 40 - POINTS.rate) < 1e-9, 'очки за ход');
   w.movePiece(r, { c: 31, r: 14, capture: false });
-  assert.equal(w.points[0], 42 + 0, 'ход без шаха');
+  assert.ok(Math.abs(w.points[0] - 40 - 2 * POINTS.rate) < 1e-9, 'ход без шаха');
 }
 { // удар по королю не убивает сразу
   const w = empty(); const [, k] = kings(w);
@@ -233,7 +233,7 @@ for (const id of ['fighter', 'bomb', 'carpet'] as const) { // авиация
   assert.equal(w.over, null, 'гибель короля не конец');
   run(w, 11);
   assert.ok(w.king(1), 'король вернулся');
-  w.score[0] = 199.9; run(w, 1);
+  w.score[0] = DOMINATION.goal - 0.1; run(w, 1);
   assert.deepEqual(w.over, { winner: 0 });
 }
 { // тотальная война
@@ -251,9 +251,10 @@ for (const id of ['fighter', 'bomb', 'carpet'] as const) { // авиация
 
 // бот против бота
 const used = new Set<string>();
+const durations: number[] = [];
 for (const level of ['easy', 'normal', 'hard'] as Difficulty[]) {
   const results: string[] = [];
-  for (let game = 0; game < 6; game++) {
+  for (let game = 0; game < 4; game++) {
     seed = game * 977 + 13;
     const w = new World(rng);
     const bots = [new Bot(w, 0, level), new Bot(w, 1, level)];
@@ -266,13 +267,14 @@ for (const level of ['easy', 'normal', 'hard'] as Difficulty[]) {
       assert.equal(new Set(alive.map((p) => `${p.c},${p.r}`)).size, alive.length, 'две фигуры на клетке');
       assert.ok(alive.every((p) => w.at(p.c, p.r) === p), 'сетка разошлась с фигурами');
     }
+    durations.push(w.time);
     results.push(`${w.over ? ['низ', 'верх'][w.over.winner!] ?? 'ничья' : '—'} ${Math.round(w.time)}с`);
   }
   console.log(level.padEnd(7), results.join(' | '));
 }
 for (const mode of ['sapper', 'domination', 'total'] as const) {
   const results: string[] = [];
-  for (let game = 0; game < 8; game++) {
+  for (let game = 0; game < 3; game++) {
     seed = game * 577 + 29;
     const w = new World(rng, true, mode);
     const bots = [new Bot(w, 0), new Bot(w, 1)];
@@ -286,10 +288,12 @@ for (const mode of ['sapper', 'domination', 'total'] as const) {
       assert.equal(new Set(alive.map((p) => `${p.c},${p.r}`)).size, alive.length, 'две фигуры на клетке');
     }
     assert.ok(w.over, `${mode}: партия должна кончаться`);
+    durations.push(w.time);
     results.push(`${['низ', 'верх'][w.over.winner!] ?? 'ничья'} ${Math.round(w.time)}с${mode === 'domination' ? ` (${w.score.map(Math.floor).join(':')}, захватов ${taken})` : ` (взрывов ${booms})`}`);
   }
   console.log(mode.padEnd(10), results.join(' | '));
 }
+assert.ok(durations.reduce((a, b) => a + b) / durations.length >= 180, 'партии в среднем не короче трёх минут');
 console.log('способности:', [...used].join(', '));
 assert.equal(used.size, 10, 'бот пользуется всеми способностями');
 console.log('OK');

@@ -20,11 +20,11 @@ export const MODES: Record<ModeId, {
   classic: { name: 'Классика', size: 32, pawnRow: 1, regiments: 1, rocks: 8, points: 1, cooldown: 1, timeLimit: 600, kingHp: 1 },
   sapper: { name: 'Сапёр', size: 32, pawnRow: 1, regiments: 1, rocks: 0, points: 1, cooldown: 1, timeLimit: 600, kingHp: 1 },
   domination: { name: 'Захват точек', size: 32, pawnRow: 1, regiments: 1, rocks: 6, points: 1, cooldown: 1, timeLimit: 600, kingHp: 1 },
-  total: { name: 'Тотальная война', size: 64, pawnRow: 9, regiments: 3, rocks: 28, points: 4, cooldown: 0.1, timeLimit: 900, kingHp: 6 },
+  total: { name: 'Тотальная война', size: 64, pawnRow: 9, regiments: 3, rocks: 28, points: 4, cooldown: 0.1, timeLimit: 900, kingHp: 2 },
 };
 
 /** захват точек: очки для победы, секунд на захват одной фигурой */
-export const DOMINATION = { goal: 200, capture: 4, half: 2.5, kingRespawn: 10 };
+export const DOMINATION = { goal: 400, capture: 4, half: 2.5, kingRespawn: 10 };
 /** сапёр: доля мин в средней полосе и доля заранее открытых клеток */
 export const SAPPER = { density: 0.11, open: 0.22, damage: 170, radius: 1.5 };
 /** дальность скользящих фигур — как на обычной доске */
@@ -39,17 +39,17 @@ export const PIECES: Record<PieceType, { name: string; hp: number; value: number
   b: { name: 'Слон', hp: 90, value: 30, cooldown: 2.7 },
   r: { name: 'Ладья', hp: 130, value: 50, cooldown: 3 },
   q: { name: 'Ферзь', hp: 160, value: 90, cooldown: 3.8 },
-  k: { name: 'Король', hp: 450, value: 200, cooldown: 2.6 },
+  k: { name: 'Король', hp: 4200, value: 200, cooldown: 2.6 },
 };
 
 /** обычный шахматный удар не убивает короля сразу, а отнимает столько HP */
-export const KING_HIT = 120;
+export const KING_HIT = 350;
 /** после шахматного удара король на время неуязвим для фигур */
 export const KING_SHIELD = 1.2;
 /** оружие и взрывы наносят королю только часть урона */
-export const KING_ARMOR = 0.8;
+export const KING_ARMOR = 0.6;
 
-export const POINTS = { start: 40, max: 1000, move: 1, check: 15, kingHit: 50 };
+export const POINTS = { rate: 0.7, start: 40, max: 1000, move: 1, check: 15, kingHit: 50 };
 
 export type AbilityId = 'control' | 'gun' | 'flame' | 'mine' | 'fighter' | 'bomb' | 'carpet' | 'reserve' | 'tank' | 'drone';
 export interface AbilityDef { id: AbilityId; name: string; icon: string; cost: number; cooldown: number; desc: string }

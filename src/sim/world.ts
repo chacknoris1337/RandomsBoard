@@ -301,7 +301,7 @@ export class World {
     return { x: p.fromC + (p.c - p.fromC) * k, y: p.fromR + (p.r - p.fromR) * k };
   }
 
-  private award(side: Side, n: number) { this.points[side] = Math.min(POINTS.max * this.rules.points, this.points[side] + n * this.rules.points); }
+  private award(side: Side, n: number) { this.points[side] = Math.min(POINTS.max * this.rules.points, this.points[side] + n * POINTS.rate * this.rules.points); }
   private emit(e: GameEvent) { this.events.push(e); }
 
   // ───────────── ходы ─────────────
