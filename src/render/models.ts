@@ -1,0 +1,141 @@
+import * as THREE from 'three';
+import type { PieceType, Side } from '../sim/config';
+
+const std = (color: string, rough = 0.5, metal = 0.15) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
+export const SIDE_COLOR = ['#3fa9ff', '#ff5340'];
+const SKIN = [std('#f4ead0', 0.4), std('#33343f', 0.35, 0.4)];
+const TEAM = SIDE_COLOR.map((c) => new THREE.MeshBasicMaterial({ color: c }));
+const DARK = std('#22252b', 0.4, 0.6);
+const METAL = std('#8a929c', 0.35, 0.7);
+
+const geos = new Map<string, THREE.BufferGeometry>();
+const geo = (key: string, make: () => THREE.BufferGeometry) => geos.get(key) ?? (geos.set(key, make()).get(key) as THREE.BufferGeometry);
+const box = (w: number, h: number, d: number) => geo(`b${w},${h},${d}`, () => new THREE.BoxGeometry(w, h, d));
+const ball = (r: number) => geo(`s${r}`, () => new THREE.SphereGeometry(r, 16, 12));
+const cyl = (a: number, b: number, h: number) => geo(`c${a},${b},${h}`, () => new THREE.CylinderGeometry(a, b, h, 20));
+
+export function mesh(g: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0) {
+  const o = new THREE.Mesh(g, m);
+  o.position.set(x, y, z);
+  o.castShadow = true;
+  return o;
+}
+
+const lathe = (key: string, pts: [number, number][]) => geo('l' + key, () => new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), 24));
+
+export function pieceModel(type: PieceType, side: Side): THREE.Group {
+  const g = new THREE.Group();
+  const m = SKIN[side];
+  // цветное кольцо, чтобы на большой доске стороны читались издалека
+  const ring = mesh(geo('team', () => new THREE.RingGeometry(0.4, 0.52, 24).rotateX(-Math.PI / 2)), TEAM[side], 0, 0.02, 0);
+  ring.castShadow = false;
+  g.add(ring);
+  const base: [number, number][] = [[0, 0], [0.36, 0], [0.36, 0.08], [0.27, 0.14]];
+  const body = (name: string, neck: number, h: number, collar: number) =>
+    g.add(mesh(lathe(name, [...base, [neck, h - 0.1], [collar, h - 0.06], [collar, h], [neck * 0.8, h + 0.04], [0, h + 0.04]]), m));
+  switch (type) {
+    case 'p': body('p', 0.11, 0.46, 0.2); g.add(mesh(ball(0.17), m, 0, 0.65, 0)); break;
+    case 'r':
+      body('r', 0.21, 0.66, 0.3);
+      for (let i = 0; i < 4; i++) {
+        const a = (i * Math.PI) / 2 + Math.PI / 4;
+        g.add(mesh(box(0.16, 0.16, 0.16), m, Math.cos(a) * 0.2, 0.75, Math.sin(a) * 0.2));
+      }
+      break;
+    case 'b': {
+      body('b', 0.12, 0.7, 0.22);
+      const head = mesh(ball(0.18), m, 0, 0.93, 0);
+      head.scale.y = 1.4;
+      g.add(head, mesh(ball(0.06), m, 0, 1.22, 0));
+      break;
+    }
+    case 'q':
+      body('q', 0.13, 0.92, 0.28);
+      for (let i = 0; i < 6; i++) g.add(mesh(ball(0.07), m, Math.cos((i * Math.PI) / 3) * 0.23, 1.03, Math.sin((i * Math.PI) / 3) * 0.23));
+      g.add(mesh(ball(0.13), m, 0, 1.08, 0));
+      break;
+    case 'k':
+      body('k', 0.15, 1.02, 0.28);
+      g.add(mesh(box(0.1, 0.36, 0.1), m, 0, 1.24, 0), mesh(box(0.28, 0.1, 0.1), m, 0, 1.28, 0));
+      break;
+    case 'n': {
+      body('n', 0.24, 0.28, 0.3);
+      const head = geo('knight', () => {
+        const s = new THREE.Shape();
+        s.moveTo(-0.22, 0);
+        s.lineTo(0.22, 0);
+        s.bezierCurveTo(0.24, 0.3, 0.02, 0.34, 0.06, 0.42);
+        s.lineTo(0.34, 0.34);
+        s.lineTo(0.38, 0.5);
+        s.lineTo(0.08, 0.72);
+        s.lineTo(0.04, 0.86);
+        s.lineTo(-0.08, 0.74);
+        s.bezierCurveTo(-0.36, 0.62, -0.32, 0.26, -0.22, 0);
+        return new THREE.ExtrudeGeometry(s, { depth: 0.2, bevelThickness: 0.04, bevelSize: 0.03, bevelSegments: 2 }).translate(0, 0, -0.1);
+      });
+      const h = mesh(head, m, 0, 0.3, 0);
+      h.rotation.y = side ? Math.PI + 0.3 : 0.3;
+      g.add(h);
+      break;
+    }
+  }
+  g.scale.setScalar(1.15);
+  return g;
+}
+
+/** Модели оружия смотрят вдоль +X. */
+export function weaponModel(kind: 'gun' | 'flame'): THREE.Group {
+  const g = new THREE.Group();
+  const barrel = (r: number, len: number, x: number, m: THREE.Material) => {
+    const b = mesh(cyl(r, r, len), m, x, 0, 0);
+    b.rotation.z = Math.PI / 2;
+    return b;
+  };
+  if (kind === 'gun') {
+    g.add(mesh(box(0.6, 0.18, 0.14), DARK, 0.35, 0, 0), barrel(0.045, 0.7, 0.95, METAL), mesh(box(0.12, 0.34, 0.1), DARK, 0.4, -0.2, 0), mesh(box(0.22, 0.16, 0.12), std('#6b4a2b'), -0.02, -0.04, 0));
+  } else {
+    g.add(barrel(0.09, 0.7, 0.55, METAL), barrel(0.14, 0.14, 0.95, DARK), barrel(0.17, 0.5, -0.05, std('#c0392b', 0.4, 0.4)), mesh(ball(0.07), new THREE.MeshBasicMaterial({ color: '#ffb020' }), 1.05, 0.08, 0));
+  }
+  return g;
+}
+
+/** Нос самолёта смотрит вдоль +X. */
+export function planeModel(kind: 'fighter' | 'bomber', side: Side): THREE.Group {
+  const g = new THREE.Group();
+  const hull = std(side ? '#7d3a32' : '#57799a', 0.4, 0.5);
+  const big = kind === 'bomber';
+  const len = big ? 3.4 : 2.4;
+  const fus = mesh(cyl(big ? 0.34 : 0.22, big ? 0.24 : 0.14, len), hull);
+  fus.rotation.z = -Math.PI / 2;
+  const nose = mesh(geo(`cone${kind}`, () => new THREE.ConeGeometry(big ? 0.34 : 0.22, 0.6, 20)), DARK, len / 2 + 0.3, 0, 0);
+  nose.rotation.z = -Math.PI / 2;
+  g.add(fus, nose, mesh(box(big ? 0.9 : 0.7, 0.08, big ? 5 : 3), hull, 0.1, 0, 0), mesh(box(0.45, 0.06, big ? 1.8 : 1.2), hull, -len / 2, 0.02, 0), mesh(box(0.45, 0.65, 0.07), hull, -len / 2, 0.35, 0));
+  g.add(mesh(ball(0.18), std('#9fe3ff', 0.1, 0.3), big ? 0.9 : 0.5, big ? 0.28 : 0.18, 0));
+  for (const s of [-1, 1]) {
+    g.add(mesh(ball(0.1), TEAM[side], 0.1, 0.05, s * (big ? 2.5 : 1.5)));
+    if (big) {
+      const engine = mesh(cyl(0.18, 0.18, 0.8), DARK, 0.45, -0.12, s * 1.2);
+      engine.rotation.z = Math.PI / 2;
+      g.add(engine);
+    }
+  }
+  return g;
+}
+
+export function bombModel(radius: number): THREE.Group {
+  const g = new THREE.Group();
+  const k = radius > 3 ? 1.7 : 0.8;
+  const body = mesh(ball(0.22), DARK);
+  body.scale.set(1.9, 1, 1);
+  g.add(body, mesh(box(0.2, 0.36, 0.04), METAL, -0.42, 0, 0), mesh(box(0.2, 0.04, 0.36), METAL, -0.42, 0, 0));
+  g.scale.setScalar(k);
+  return g;
+}
+
+export function mineModel(): { group: THREE.Group; lamp: THREE.Mesh } {
+  const group = new THREE.Group();
+  const lamp = mesh(ball(0.09), new THREE.MeshBasicMaterial({ color: '#ff2a2a' }), 0, 0.22, 0);
+  group.add(mesh(cyl(0.3, 0.38, 0.16), DARK, 0, 0.08, 0), lamp);
+  for (let i = 0; i < 6; i++) group.add(mesh(ball(0.05), METAL, Math.cos(i) * 0.3, 0.14, Math.sin(i) * 0.3));
+  return { group, lamp };
+}

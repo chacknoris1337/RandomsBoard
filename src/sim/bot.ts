@@ -1,0 +1,117 @@
+/** Бот пользуется ровно теми же методами World и платит те же очки, что и игрок. */
+import { ability, AbilityId, BOMB, CARPET, FLAME, GUN, PIECES, Side, SIZE } from './config';
+import { attacked } from './moves';
+import type { ControlKind, Piece, World } from './world';
+
+export type Difficulty = 'easy' | 'normal' | 'hard';
+const LEVEL = {
+  easy: { think: 2.4, step: 1.5, aimError: 2.2, save: 0.5 },
+  normal: { think: 1.2, step: 0.9, aimError: 1.1, save: 0.8 },
+  hard: { think: 0.6, step: 0.55, aimError: 0.4, save: 1 },
+};
+
+export class Bot {
+  private timer = 3;
+  private stepTimer = 0;
+  private wish: AbilityId;
+  constructor(private world: World, public side: Side = 1, private level: Difficulty = 'normal') {
+    this.wish = this.nextWish();
+  }
+
+  private nextWish(): AbilityId {
+    const pool: AbilityId[] = ['control', 'mine', 'mine', 'gun', 'gun', 'flame', 'flame', 'bomb', 'bomb', 'fighter', 'carpet'];
+    return pool[Math.floor(this.world.random() * pool.length)];
+  }
+
+  update(dt: number) {
+    const w = this.world;
+    if (w.over) return;
+    this.timer -= dt;
+    this.stepTimer -= dt;
+    this.drive();
+    if (this.timer > 0) return;
+    this.timer = LEVEL[this.level].think;
+    const king = w.king(this.side);
+    if (!king) return;
+    // король в опасности — спасаем его вручную
+    if (w.isInCheck(this.side) && !w.control[this.side] && w.takeControl(this.side, w.canUse(this.side, 'flame') ? 'flame' : 'control', king.id)) return;
+    if (this.use(this.wish) || w.random() < 1 - LEVEL[this.level].save) this.wish = this.nextWish();
+  }
+
+  private enemies() { return this.world.army(this.side === 0 ? 1 : 0); }
+
+  private use(id: AbilityId): boolean {
+    const w = this.world, side = this.side;
+    if (!w.canUse(side, id)) return false;
+    if (id === 'fighter') return w.callFighter(side);
+    if (id === 'bomb' || id === 'carpet') {
+      const t = this.cluster(id === 'bomb' ? BOMB.radius : CARPET.length / 3);
+      return !!t && w.callBomber(side, id, t.c, t.r);
+    }
+    if (id === 'mine') {
+      // на пути вражеской фигуры, которая ближе всех к нашему королю
+      const k = w.king(side)!;
+      const near = [...this.enemies()].sort((a, b) => Math.hypot(a.c - k.c, a.r - k.r) - Math.hypot(b.c - k.c, b.r - k.r))[0];
+      if (!near) return false;
+      for (let i = 0; i < 20; i++) {
+        const f = 0.15 + w.random() * 0.5;
+        const c = Math.round(near.c + (k.c - near.c) * f + (w.random() - 0.5) * 3);
+        const r = Math.round(near.r + (k.r - near.r) * f + (w.random() - 0.5) * 3);
+        if (w.placeMine(side, c, r)) return true;
+      }
+      return false;
+    }
+    if (w.control[side]) return false;
+    // берём фигуру, ближайшую к врагу
+    const enemies = this.enemies();
+    const gap = (p: Piece) => Math.min(...enemies.map((e) => Math.hypot(e.c - p.c, e.r - p.r))) + (p.type === 'k' ? 12 : 0) + (p.type === 'p' ? 3 : 0);
+    const own = w.army(side).sort((a, b) => gap(a) - gap(b));
+    return own.length > 0 && w.takeControl(side, id as ControlKind, own[0].id);
+  }
+
+  private cluster(radius: number) {
+    let best: Piece | null = null, top = 0;
+    for (const e of this.enemies()) {
+      let s = 0;
+      for (const o of this.enemies()) if (Math.hypot(o.c - e.c, o.r - e.r) < radius) s += PIECES[o.type].value;
+      if (s > top) { top = s; best = e; }
+    }
+    if (!best) return null;
+    const err = () => Math.round((this.world.random() - 0.5) * 2 * LEVEL[this.level].aimError);
+    const clamp = (v: number) => Math.max(0, Math.min(SIZE - 1, v));
+    return { c: clamp(best.c + err()), r: clamp(best.r + err()) };
+  }
+
+  private drive() {
+    const w = this.world;
+    const ctl = w.control[this.side], p = w.controlled(this.side);
+    if (!ctl || !p) return;
+    const enemies = this.enemies();
+    if (!enemies.length) return;
+    const range = ctl.kind === 'gun' ? GUN.range - 1 : ctl.kind === 'flame' ? FLAME.range - 0.5 : 0;
+    const d = (e: Piece) => Math.hypot(e.c - p.c, e.r - p.r);
+    const target = [...enemies].sort((a, b) => d(a) - d(b) - (a.type === 'k' ? 4 : 0) + (b.type === 'k' ? 4 : 0))[0];
+    const err = LEVEL[this.level].aimError * 0.5;
+    ctl.trigger = d(target) <= range;
+    ctl.aimC = target.c + Math.sin(w.time * 5) * err;
+    ctl.aimR = target.r + Math.cos(w.time * 7) * err;
+    if (this.stepTimer > 0 || p.wait > 0) return;
+    this.stepTimer = LEVEL[this.level].step;
+    const foe: Side = this.side === 0 ? 1 : 0;
+    let best = null, top = -Infinity;
+    for (const m of w.manualMoves(this.side)) {
+      const victim = w.at(m.c, m.r);
+      const td = Math.hypot(target.c - m.c, target.r - m.r);
+      // с оружием держим дистанцию, без него идём на сближение
+      let s = range ? -Math.abs(td - range * 0.7) * 4 : -td * 4;
+      if (victim) s += PIECES[victim.type].value * 3;
+      if (attacked(w.grid, m.c, m.r, foe, p)) s -= PIECES[p.type].value * (p.type === 'k' ? 10 : 0.7);
+      if (w.mines.some((q) => q.side === this.side && q.c === m.c && q.r === m.r)) s -= 1000;
+      s += w.random() * 3;
+      if (s > top) { top = s; best = m; }
+    }
+    // под боем или не на позиции — ходим
+    if (best && (!range || d(target) > range * 0.8 || attacked(w.grid, p.c, p.r, foe))) w.manualMove(this.side, best.c, best.r);
+  }
+}
+export const abilityName = (id: AbilityId) => ability(id).name;
