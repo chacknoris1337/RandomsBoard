@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { World } from '../src/sim/world';
 import { Bot, Difficulty } from '../src/sim/bot';
 import { ability, KING_HIT, PIECES, SIZE } from '../src/sim/config';
-import { movesOf } from '../src/sim/moves';
+import { idx, movesOf } from '../src/sim/moves';
+import { distField } from '../src/sim/path';
 
 let seed = 1;
 const rng = () => ((seed = (seed * 48271) % 2147483647) / 2147483647);
@@ -96,13 +97,13 @@ for (const id of ['fighter', 'bomb', 'carpet'] as const) { // авиация
   put(w, 'n', 1, 15, 0);
   assert.ok(w.revive(0));
   const back = w.army(0).find((p) => p.type === 'q')!;
-  assert.ok(back && back.r < 6 && !(back.c === 15 && back.r === 0), 'ферзь вернулся рядом с занятой клеткой');
+  assert.ok(back && back.r < 16 && !(back.c === 15 && back.r === 0), 'ферзь вернулся на свою половину');
   assert.ok(back.shield > 0);
   assert.equal(w.points[0], 1000 - ability('reserve').cost);
   assert.equal(w.fallen[0].length, 1);
 }
 { // танк
-  const w = empty(); kings(w);
+  const w = empty(); kings(w)[1].hp = 1e6;
   w.points[0] = w.points[1] = 1000;
   const foe = put(w, 'r', 1, 14, 16), own = put(w, 'p', 0, 14, 15);
   assert.ok(w.callTank(0));
@@ -124,15 +125,75 @@ for (const id of ['fighter', 'bomb', 'carpet'] as const) { // авиация
   const w = empty(true); kings(w);
   const a = put(w, 'p', 0, 5, 1), b = put(w, 'q', 0, 8, 0);
   w.damage(a, 999); w.damage(b, 999);
-  run(w, 3);
-  assert.equal(w.army(0).length, 1);
   run(w, 1.5);
+  assert.equal(w.army(0).length, 1);
+  run(w, 1);
   assert.equal(w.army(0).length, 2, 'первой вернулась пешка');
-  run(w, 14);
+  run(w, 5);
   assert.equal(w.army(0).length, 2, 'ферзю нужно больше времени');
   run(w, 1.5);
   assert.equal(w.army(0).length, 3);
   assert.equal(w.respawn(0), null);
+}
+
+{ // камни: не пройти, но можно обойти; симметрия и связность
+  for (let i = 0; i < 30; i++) {
+    seed = i * 331 + 7;
+    const w = new World(rng);
+    const rocks = w.grid.rocks;
+    assert.ok(rocks.some(Boolean), 'камни есть');
+    assert.ok(rocks.every((v, j) => v === rocks[rocks.length - 1 - j]), 'симметрия');
+    const field = distField(rocks, [{ c: 0, r: 0 }]);
+    assert.ok(field.every((d, j) => rocks[j] || d < 1e4), 'нет замкнутых карманов');
+    assert.ok(w.pieces.every((p) => !rocks[idx(p.c, p.r)]));
+  }
+  const w = empty(); kings(w);
+  for (let c = 8; c <= 14; c++) w.grid.rocks[idx(c, 12)] = 1;
+  const r = put(w, 'r', 0, 10, 10), p = put(w, 'p', 0, 11, 11);
+  assert.ok(!movesOf(w.grid, r).some((m) => m.c === 10 && m.r >= 12), 'ладья не проходит сквозь камень');
+  assert.ok(movesOf(w.grid, p).some((m) => m.r === 11 && m.c === 10), 'пешка обходит вбок');
+  assert.ok(!w.sight(10, 10, 10, 14));
+  w.points[0] = 1000;
+  assert.ok(!w.placeMine(0, 10, 12), 'на камень мину не поставить');
+  // пешка сама находит конец стены
+  const foe = put(w, 'n', 1, 11, 16);
+  foe.shield = 1e9;
+  p.wait = 0;
+  run(w, 30);
+  assert.ok(p.r > 12 || !p.alive, 'пешка обошла стену');
+}
+{ // дрон
+  const w = empty(); kings(w);
+  w.points[0] = 1000;
+  const foe = put(w, 'r', 1, 20, 20), own = put(w, 'p', 0, 21, 20);
+  assert.ok(w.callDrone(0));
+  assert.ok(!w.callDrone(0), 'дрон один');
+  w.sendDrone(0, 20, 20);
+  run(w, 4);
+  assert.ok(Math.hypot(w.drone(0)!.x - 20, w.drone(0)!.y - 20) < 0.01, 'долетел');
+  assert.ok(w.detonateDrone(0));
+  assert.ok(!foe.alive && own.alive && own.hp === own.maxHp, 'взрывает только врагов');
+  w.cooldowns = [{}, {}];
+  w.callDrone(0);
+  w.steerDrone(0, 1, 0);
+  run(w, 25);
+  assert.equal(w.drones.length, 0, 'батарея кончается');
+}
+{ // истребители перестреливаются
+  let downed = 0;
+  for (let i = 0; i < 6; i++) {
+    seed = i * 101 + 5;
+    const w = empty(); kings(w);
+    w.points[0] = w.points[1] = 1000;
+    w.callFighter(0); w.callFighter(1);
+    for (let t = 0; t < 22; t += 1 / 60) {
+      w.update(1 / 60);
+      downed += w.events.filter((e) => e.type === 'planedown').length;
+      w.events.length = 0;
+    }
+  }
+  assert.ok(downed > 0, 'кто-то должен быть сбит');
+  console.log('воздушные бои: сбито', downed, 'из 12');
 }
 
 // бот против бота
@@ -157,5 +218,5 @@ for (const level of ['easy', 'normal', 'hard'] as Difficulty[]) {
   console.log(level.padEnd(7), results.join(' | '));
 }
 console.log('способности:', [...used].join(', '));
-assert.equal(used.size, 9, 'бот пользуется всеми способностями');
+assert.equal(used.size, 10, 'бот пользуется всеми способностями');
 console.log('OK');

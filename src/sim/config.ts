@@ -14,19 +14,19 @@ export const PIECES: Record<PieceType, { name: string; hp: number; value: number
   b: { name: 'Слон', hp: 90, value: 30, cooldown: 2.7 },
   r: { name: 'Ладья', hp: 130, value: 50, cooldown: 3 },
   q: { name: 'Ферзь', hp: 160, value: 90, cooldown: 3.8 },
-  k: { name: 'Король', hp: 900, value: 200, cooldown: 2.6 },
+  k: { name: 'Король', hp: 450, value: 200, cooldown: 2.6 },
 };
 
 /** обычный шахматный удар не убивает короля сразу, а отнимает столько HP */
-export const KING_HIT = 150;
+export const KING_HIT = 120;
 /** после шахматного удара король на время неуязвим для фигур */
-export const KING_SHIELD = 2.5;
+export const KING_SHIELD = 1.2;
 /** оружие и взрывы наносят королю только часть урона */
-export const KING_ARMOR = 0.5;
+export const KING_ARMOR = 0.8;
 
 export const POINTS = { start: 40, max: 1000, move: 1, check: 15, kingHit: 50 };
 
-export type AbilityId = 'control' | 'gun' | 'flame' | 'mine' | 'fighter' | 'bomb' | 'carpet' | 'reserve' | 'tank';
+export type AbilityId = 'control' | 'gun' | 'flame' | 'mine' | 'fighter' | 'bomb' | 'carpet' | 'reserve' | 'tank' | 'drone';
 export interface AbilityDef { id: AbilityId; name: string; icon: string; cost: number; cooldown: number; desc: string }
 
 export const ABILITIES: AbilityDef[] = [
@@ -39,6 +39,7 @@ export const ABILITIES: AbilityDef[] = [
   { id: 'carpet', name: 'Ковровая', icon: '🧨', cost: 360, cooldown: 25, desc: 'Полоса мелких бомб через выбранную точку' },
   { id: 'reserve', name: 'Резерв', icon: '🚑', cost: 120, cooldown: 12, desc: 'Возвращает в строй самую ценную из павших фигур' },
   { id: 'tank', name: 'Танк', icon: '🛡️', cost: 280, cooldown: 25, desc: '30 с едет на врагов и бьёт из пушки. Его можно уничтожить' },
+  { id: 'drone', name: 'Дрон', icon: '🛸', cost: 150, cooldown: 12, desc: 'Летит над камнями по вашей команде и взрывается среди врагов' },
 ];
 export const ability = (id: AbilityId) => ABILITIES.find((a) => a.id === id)!;
 
@@ -49,11 +50,14 @@ export const MOVE_TIME = 0.32;
 export const GUN = { rate: 0.12, speed: 34, range: 15, damage: 9, spread: 0.025 };
 export const FLAME = { range: 5.5, angle: 0.4, dps: 70 };
 export const MINE = { damage: 170, radius: 1.5, max: 6 };
-export const FIGHTER = { life: 18, speed: 11, turn: 2.6, height: 4.5, fireRange: 11, damage: 9, burst: 6 };
+export const FIGHTER = { life: 20, speed: 17, turn: 3.4, height: 4.5, fireRange: 12, damage: 8, burst: 6, hp: 120, airDamage: 7, roam: 12, bounty: 60 };
+export const DRONE = { life: 20, speed: 9, hp: 40, radius: 2.6, damage: 170, height: 2.6 };
+/** каменные массивы: blobs пар, расположенных симметрично для обеих сторон */
+export const ROCKS = { blobs: 8, min: 4, max: 9 };
 /** щит только что возрождённой фигуры, секунды */
 export const REVIVE_SHIELD = 3;
 /** павшие возвращаются сами, по одной и в порядке гибели; секунды на каждую */
-export const RESPAWN: Record<PieceType, number> = { p: 4, n: 7, b: 7, r: 10, q: 15, k: Infinity };
+export const RESPAWN: Record<PieceType, number> = { p: 2, n: 3, b: 3, r: 4, q: 6, k: Infinity };
 export const TANK = { hp: 420, life: 30, speed: 2.2, turn: 2, keep: 6, range: 11, reload: 2.2, shellSpeed: 20, radius: 1.8, damage: 110, bounty: 60, meleeRange: 1.6, meleeDps: 18 };
 export const BOMB = { radius: 5.5, damage: 240 };
 export const CARPET = { count: 14, length: 20, radius: 2, damage: 95 };

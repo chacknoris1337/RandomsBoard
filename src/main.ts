@@ -42,7 +42,7 @@ function banner(text: string) {
 const buttons = ABILITIES.map((a, i) => {
   const b = document.createElement('button');
   b.className = 'ability';
-  b.innerHTML = `<span>${a.icon}</span><b>${i + 1}. <s>${a.name}</s></b><em>${a.cost}</em><small>${a.desc}</small><u></u>`;
+  b.innerHTML = `<span>${a.icon}</span><b>${(i + 1) % 10}. <s>${a.id === 'control' ? 'Само\u00adуправление' : a.name}</s></b><em>${a.cost}</em><small>${a.desc}</small><u></u>`;
   b.title = a.desc;
   b.onclick = () => choose(a.id);
   $('abilities').append(b);
@@ -52,12 +52,15 @@ const buttons = ABILITIES.map((a, i) => {
 function choose(id: AbilityId) {
   if (!running || paused || world.over) return;
   if (pending === id) return void (pending = null);
+  // повторное нажатие на дрон — взрыв
+  if (id === 'drone' && world.drone(0)) return void world.detonateDrone(0);
   if (!world.canUse(0, id)) return say(world.points[0] < ability(id).cost ? `Нужно ${ability(id).cost} очков` : id === 'reserve' && !world.nextRevive(0) ? 'Пока некого возрождать' : 'Пока недоступно');
   // этим способностям не нужна цель на доске
-  if (id === 'fighter' || id === 'tank' || id === 'reserve') {
+  if (id === 'fighter' || id === 'tank' || id === 'reserve' || id === 'drone') {
     pending = null;
     if (id === 'fighter') world.callFighter(0);
     else if (id === 'tank') world.callTank(0);
+    else if (id === 'drone') world.callDrone(0);
     else world.revive(0);
   } else pending = id;
 }
@@ -105,7 +108,13 @@ function click(x: number, y: number) {
     pending = null;
     return;
   }
-  if (!armed()) tryMove(x, y);
+  if (!armed() && tryMove(x, y)) return;
+  if (!armed()) sendDrone(x, y);
+}
+
+function sendDrone(x: number, y: number) {
+  const p = view.point(x, y);
+  if (p) world.sendDrone(0, p.c, p.r);
 }
 
 let down: { x: number; y: number; button: number } | null = null;
@@ -129,7 +138,7 @@ addEventListener('pointerup', (e) => {
   if (still && down.button === 0 && !shot) click(e.clientX, e.clientY);
   if (down.button === 2 && still) {
     if (pending) pending = null;
-    else tryMove(e.clientX, e.clientY);
+    else if (!tryMove(e.clientX, e.clientY)) sendDrone(e.clientX, e.clientY);
   }
   down = null;
 });
@@ -140,9 +149,14 @@ canvas.addEventListener('pointermove', (e) => (pointer = { x: e.clientX, y: e.cl
 addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || view.demo) return;
   keys.add(e.code);
-  const n = Number(e.key);
-  if (n >= 1 && n <= ABILITIES.length) choose(ABILITIES[n - 1].id);
-  if (e.code === 'Space') { e.preventDefault(); firing.key = true; }
+  const n = e.key === '0' ? 10 : Number(e.key);
+  if (n >= 1 && n <= ABILITIES.length && !e.repeat) choose(ABILITIES[n - 1].id);
+  if (e.code.startsWith('Arrow')) e.preventDefault();
+  if (e.code === 'Space' || e.code === 'Enter') {
+    e.preventDefault();
+    if (running && !paused && world.drone(0)) { if (!e.repeat) world.detonateDrone(0); }
+    else if (e.code === 'Space') firing.key = true;
+  }
   if (e.code === 'Escape') pending ? (pending = null) : togglePause();
   if (e.code === 'KeyP') togglePause();
   if (e.code === 'KeyF') toggleFollow();
@@ -273,6 +287,8 @@ function onEvent(e: GameEvent) {
       // в журнал — только заметные возвращения, чтобы пешки не забивали его
       if (!e.auto || e.piece.type !== 'p') say(`${e.piece.side ? 'У бота вернулась' : 'К вам вернулась'} фигура: ${PIECES[e.piece.type].name.toLowerCase()}`);
       break;
+    case 'planedown': play('boom'); say(e.plane.side ? '✈️ Истребитель бота сбит!' : '✈️ Ваш истребитель сбит'); banner(e.plane.side ? 'Самолёт бота сбит!' : 'Ваш самолёт сбит!'); break;
+    case 'dronedown': play('boom'); say(`${e.side ? 'Дрон бота' : 'Ваш дрон'} сбит`); break;
     case 'wreck': play('boom'); say(`${e.tank.side ? 'Танк бота' : 'Ваш танк'} уничтожен`); break;
     case 'check': play('check'); banner(e.by === 0 ? 'Шах боту!' : 'Вам шах!'); break;
     case 'death':
@@ -307,15 +323,22 @@ function hud() {
     buttons[i].classList.toggle('poor', !world.canUse(0, a.id));
     buttons[i].classList.toggle('active', pending === a.id);
     buttons[i].querySelector('em')!.textContent = cd ? `⏳${Math.ceil(cd)}` : String(a.cost);
+    if (a.id === 'drone') {
+      const flying = !!world.drone(0);
+      buttons[i].querySelector('s')!.textContent = flying ? 'Взорвать!' : a.name;
+      if (flying) buttons[i].classList.remove('poor');
+    }
     if (a.id === 'reserve') {
       const next = world.nextRevive(0);
       buttons[i].querySelector('s')!.textContent = next ? `${a.name}: ${PIECES[next.type].name.toLowerCase()}` : a.name;
     }
     buttons[i].querySelector('u')!.style.width = `${Math.min(100, (100 * world.points[0]) / a.cost)}%`;
   });
-  const ctl = world.control[0], p = world.controlled(0);
+  const ctl = world.control[0], p = world.controlled(0), drone = world.drone(0);
   let text: string;
-  if (pending) {
+  if (drone && !pending) {
+    text = `🛸 Дрон: ещё ${Math.ceil(drone.left)} с<br>WASD/стрелки или клик — лететь<br><button id="boom">💥 Взорвать (пробел)</button>`;
+  } else if (pending) {
     text = isControl(pending) ? 'Выберите свою фигуру (Esc — отмена)' : pending === 'mine' ? 'Клик по пустой клетке своей половины' : 'Выберите точку удара';
   } else if (ctl && p) {
     const how = ctl.kind === 'control' ? 'Клик по зелёной клетке — ход' : 'ЛКМ/пробел — огонь, ПКМ или Shift+клик — ход';
@@ -327,6 +350,8 @@ function hud() {
     $('status').innerHTML = statusHtml = text;
     const release = document.getElementById('release');
     if (release) release.onclick = () => world.release(0);
+    const boom = document.getElementById('boom');
+    if (boom) boom.onclick = () => world.detonateDrone(0);
   }
 }
 
@@ -359,7 +384,13 @@ view.renderer.setAnimationLoop((now) => {
     view.update(world, { moves: [], pickOwn: false }, dt * 2);
     return;
   }
-  view.pan((+keys.has('KeyD') - +keys.has('KeyA')) * move, (+keys.has('KeyW') - +keys.has('KeyS')) * move);
+  const right = +(keys.has('KeyD') || keys.has('ArrowRight')) - +(keys.has('KeyA') || keys.has('ArrowLeft'));
+  const ahead = +(keys.has('KeyW') || keys.has('ArrowUp')) - +(keys.has('KeyS') || keys.has('ArrowDown'));
+  // пока в воздухе дрон, те же клавиши ведут его, а не камеру
+  if (world.drone(0)) {
+    const d = view.screenToBoard(right, ahead);
+    world.steerDrone(0, d.x, d.y);
+  } else view.pan(right * move, ahead * move);
   view.rotate((+keys.has('KeyE') - +keys.has('KeyQ')) * dt * 1.8);
   view.setArmed(armed());
 

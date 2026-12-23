@@ -1,11 +1,12 @@
 import { PieceType, Side, SIZE, SLIDE } from './config';
 
 export interface Unit { id: number; type: PieceType; side: Side; c: number; r: number }
-export type Grid<T extends Unit = Unit> = (T | null)[];
+export type Grid<T extends Unit = Unit> = (T | null)[] & { rocks: Uint8Array };
 
 export const idx = (c: number, r: number) => r * SIZE + c;
 export const inside = (c: number, r: number) => c >= 0 && r >= 0 && c < SIZE && r < SIZE;
 export const forward = (side: Side) => (side === 0 ? 1 : -1);
+export const isRock = (grid: Grid, c: number, r: number) => inside(c, r) && !!grid.rocks[idx(c, r)];
 export const startRow = (side: Side) => (side === 0 ? 1 : SIZE - 2);
 
 const DIAG = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
@@ -22,7 +23,7 @@ export function movesOf(grid: Grid, p: Unit): Move[] {
     for (const [dc, dr] of dirs)
       for (let k = 1; k <= range; k++) {
         const c = p.c + dc * k, r = p.r + dr * k;
-        if (!inside(c, r)) break;
+        if (!inside(c, r) || isRock(grid, c, r)) break;
         const t = at(c, r);
         if (t?.side === p.side) break;
         out.push({ c, r, capture: !!t });
@@ -33,13 +34,18 @@ export function movesOf(grid: Grid, p: Unit): Move[] {
     case 'p': {
       const d = forward(p.side), r = p.r + d;
       if (r < 0 || r >= SIZE) break;
-      const blocked = !!at(p.c, r);
+      const rock = isRock(grid, p.c, r);
+      const blocked = rock || !!at(p.c, r);
+      // перед камнем пешка может шагнуть вбок, чтобы обойти его
+      if (rock)
+        for (const c of [p.c - 1, p.c + 1])
+          if (inside(c, p.r) && !isRock(grid, c, p.r) && !at(c, p.r)) out.push({ c, r: p.r, capture: false });
       if (!blocked) {
         out.push({ c: p.c, r, capture: false });
-        if (p.r === startRow(p.side) && !at(p.c, r + d)) out.push({ c: p.c, r: r + d, capture: false });
+        if (p.r === startRow(p.side) && !at(p.c, r + d) && !isRock(grid, p.c, r + d)) out.push({ c: p.c, r: r + d, capture: false });
       }
       for (const c of [p.c - 1, p.c + 1]) {
-        if (!inside(c, r)) continue;
+        if (!inside(c, r) || isRock(grid, c, r)) continue;
         const t = at(c, r);
         if (t && t.side !== p.side) out.push({ c, r, capture: true });
         // упёрлась лоб в лоб — можно обойти по диагонали, иначе пешки встанут намертво
@@ -50,7 +56,7 @@ export function movesOf(grid: Grid, p: Unit): Move[] {
     case 'n':
       for (const [dc, dr] of KNIGHT) {
         const c = p.c + dc, r = p.r + dr;
-        if (inside(c, r) && at(c, r)?.side !== p.side) out.push({ c, r, capture: !!at(c, r) });
+        if (inside(c, r) && !isRock(grid, c, r) && at(c, r)?.side !== p.side) out.push({ c, r, capture: !!at(c, r) });
       }
       break;
     case 'b': ray(DIAG, SLIDE); break;
@@ -76,7 +82,7 @@ export function attacked(grid: Grid, c: number, r: number, by: Side, ignore?: Un
     for (const [dc, dr] of dirs)
       for (let k = 1; k <= SLIDE; k++) {
         const x = c + dc * k, y = r + dr * k;
-        if (!inside(x, y)) break;
+        if (!inside(x, y) || isRock(grid, x, y)) break;
         const p = grid[idx(x, y)];
         if (!p || p === ignore) continue;
         if (is(x, y, types)) return true;

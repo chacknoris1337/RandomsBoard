@@ -43,8 +43,13 @@ button.primary:hover:not(:disabled) { background: #ffdf7a; }
 #hud > * { flex-shrink: 0; }
 /* на невысоких экранах описания способностей уходят в подсказки */
 @media (max-height: 950px) { .ability small { display: none; } .ability > span { grid-row: auto; } }
-/* девять способностей должны помещаться без прокрутки */
+/* десять способностей должны помещаться без прокрутки */
 @media (max-height: 950px) { .ability { padding: 4px 10px; } #abilities { gap: 3px; } #log { min-height: 54px; } }
+@media (max-height: 860px) {
+  #abilities { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  .ability { grid-template-columns: 22px 1fr; column-gap: 4px; padding: 5px 6px; font-size: 12px; line-height: 1.2; }
+  .ability > span { grid-row: span 2; font-size: 17px; }
+}
 
 /* главное меню: кнопки слева, партия ботов справа */
 #home, #demo-tag { display: none; }

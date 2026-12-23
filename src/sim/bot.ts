@@ -1,6 +1,7 @@
 /** Бот пользуется ровно теми же методами World и платит те же очки, что и игрок. */
-import { ability, AbilityId, BOMB, CARPET, FLAME, GUN, PIECES, Side, SIZE } from './config';
-import { attacked } from './moves';
+import { ability, AbilityId, BOMB, CARPET, DRONE, FLAME, GUN, PIECES, Side, SIZE } from './config';
+import { attacked, idx } from './moves';
+import { distField } from './path';
 import type { ControlKind, Piece, World } from './world';
 
 export type Difficulty = 'easy' | 'normal' | 'hard';
@@ -14,12 +15,14 @@ export class Bot {
   private timer = 3;
   private stepTimer = 0;
   private wish: AbilityId;
+  private droneAim: { c: number; r: number } | null = null;
+  private droneThink = 0;
   constructor(private world: World, public side: Side = 1, private level: Difficulty = 'normal') {
     this.wish = this.nextWish();
   }
 
   private nextWish(): AbilityId {
-    const pool: AbilityId[] = ['control', 'mine', 'mine', 'gun', 'gun', 'flame', 'flame', 'bomb', 'bomb', 'fighter', 'carpet', 'reserve', 'reserve', 'tank', 'tank'];
+    const pool: AbilityId[] = ['control', 'mine', 'mine', 'gun', 'gun', 'flame', 'flame', 'bomb', 'bomb', 'fighter', 'carpet', 'reserve', 'tank', 'tank', 'drone', 'drone'];
     return pool[Math.floor(this.world.random() * pool.length)];
   }
 
@@ -29,12 +32,15 @@ export class Bot {
     this.timer -= dt;
     this.stepTimer -= dt;
     this.drive();
+    this.fly(dt);
     if (this.timer > 0) return;
     this.timer = LEVEL[this.level].think;
     const king = w.king(this.side);
     if (!king) return;
     // король в опасности — спасаем его вручную
     if (w.isInCheck(this.side) && !w.control[this.side] && w.takeControl(this.side, w.canUse(this.side, 'flame') ? 'flame' : 'control', king.id)) return;
+    // в небе чужой истребитель — поднимаем свой на перехват
+    if (w.planes.some((p) => p.kind === 'fighter' && p.side !== this.side) && !w.planes.some((p) => p.kind === 'fighter' && p.side === this.side) && w.callFighter(this.side)) return;
     // копить на то, что сейчас бесполезно (некого возрождать), незачем
     if (this.use(this.wish) || !w.available(this.side, this.wish) || w.random() < 1 - LEVEL[this.level].save) this.wish = this.nextWish();
   }
@@ -47,6 +53,7 @@ export class Bot {
     if (id === 'fighter') return w.callFighter(side);
     if (id === 'reserve') return w.revive(side);
     if (id === 'tank') return w.callTank(side);
+    if (id === 'drone') return w.callDrone(side);
     if (id === 'bomb' || id === 'carpet') {
       const t = this.cluster(id === 'bomb' ? BOMB.radius : CARPET.length / 3);
       return !!t && w.callBomber(side, id, t.c, t.r);
@@ -70,6 +77,19 @@ export class Bot {
     const gap = (p: Piece) => Math.min(...enemies.map((e) => Math.hypot(e.c - p.c, e.r - p.r))) + (p.type === 'k' ? 12 : 0) + (p.type === 'p' ? 3 : 0);
     const own = w.army(side).sort((a, b) => gap(a) - gap(b));
     return own.length > 0 && w.takeControl(side, id as ControlKind, own[0].id);
+  }
+
+  private fly(dt: number) {
+    const w = this.world, d = w.drone(this.side);
+    if (!d) return void (this.droneAim = null);
+    if ((this.droneThink -= dt) <= 0 || !this.droneAim) {
+      this.droneThink = LEVEL[this.level].think / 2;
+      this.droneAim = this.cluster(DRONE.radius);
+    }
+    const t = this.droneAim;
+    if (!t) return;
+    if (Math.hypot(t.c - d.x, t.r - d.y) < 0.5) w.detonateDrone(this.side);
+    else w.sendDrone(this.side, t.c, t.r);
   }
 
   private cluster(radius: number) {
@@ -98,15 +118,17 @@ export class Bot {
     const err = LEVEL[this.level].aimError * 0.5;
     // вражеский танк в зоне поражения — сначала он
     const tank = w.tanks.find((t) => t.side === foe && Math.hypot(t.x - p.c, t.y - p.r) <= range);
-    ctl.trigger = !!tank || d(target) <= range;
+    ctl.trigger = !!tank || (d(target) <= range && w.sight(p.c, p.r, target.c, target.r));
     ctl.aimC = (tank ? tank.x : target.c) + Math.sin(w.time * 5) * err;
     ctl.aimR = (tank ? tank.y : target.r) + Math.cos(w.time * 7) * err;
     if (this.stepTimer > 0 || p.wait > 0) return;
     this.stepTimer = LEVEL[this.level].step;
+    // идём к цели в обход камней
+    const field = distField(w.grid.rocks, [{ c: target.c, r: target.r }]);
     let best = null, top = -Infinity;
     for (const m of w.manualMoves(this.side)) {
       const victim = w.at(m.c, m.r);
-      const td = Math.hypot(target.c - m.c, target.r - m.r);
+      const td = w.sight(m.c, m.r, target.c, target.r) ? Math.hypot(target.c - m.c, target.r - m.r) : field[idx(m.c, m.r)] + range;
       // с оружием держим дистанцию, без него идём на сближение
       let s = range ? -Math.abs(td - range * 0.7) * 4 : -td * 4;
       if (victim) s += PIECES[victim.type].value * 3;
@@ -116,7 +138,7 @@ export class Bot {
       if (s > top) { top = s; best = m; }
     }
     // под боем или не на позиции — ходим
-    if (best && (!range || d(target) > range * 0.8 || attacked(w.grid, p.c, p.r, foe))) w.manualMove(this.side, best.c, best.r);
+    if (best && (!range || d(target) > range * 0.8 || !w.sight(p.c, p.r, target.c, target.r) || attacked(w.grid, p.c, p.r, foe))) w.manualMove(this.side, best.c, best.r);
   }
 }
 export const abilityName = (id: AbilityId) => ability(id).name;

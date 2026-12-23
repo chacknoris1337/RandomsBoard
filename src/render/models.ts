@@ -154,3 +154,35 @@ export function mineModel(): { group: THREE.Group; lamp: THREE.Mesh } {
   for (let i = 0; i < 6; i++) group.add(mesh(ball(0.05), METAL, Math.cos(i) * 0.3, 0.14, Math.sin(i) * 0.3));
   return { group, lamp };
 }
+
+const STONE = ['#77767c', '#68666b', '#8a8883'].map((c) => std(c, 0.95, 0.05));
+
+/** Каменный блок на одну клетку; variant меняет высоту и форму. */
+export function rockModel(variant: number): THREE.Group {
+  const g = new THREE.Group();
+  const h = 0.6 + ((variant * 37) % 10) / 22;
+  const m = STONE[variant % 3];
+  g.add(mesh(box(0.96, 1, 0.96), m, 0, h / 2, 0));
+  g.children[0].scale.y = h;
+  const top = mesh(geo('boulder', () => new THREE.DodecahedronGeometry(0.34)), STONE[(variant + 1) % 3], ((variant % 5) - 2) * 0.08, h, ((variant % 3) - 1) * 0.12);
+  top.rotation.set(variant, variant * 2, 0);
+  top.receiveShadow = true;
+  g.add(top);
+  return g;
+}
+
+export function droneModel(side: Side): { group: THREE.Group; rotors: THREE.Object3D[] } {
+  const group = new THREE.Group();
+  const rotors: THREE.Object3D[] = [];
+  group.add(mesh(box(0.55, 0.22, 0.55), DARK), mesh(ball(0.16), TEAM[side], 0, 0.16, 0), mesh(ball(0.12), new THREE.MeshBasicMaterial({ color: '#ffdb4a' }), 0, -0.18, 0));
+  for (let i = 0; i < 4; i++) {
+    const a = (i * Math.PI) / 2 + Math.PI / 4, x = Math.cos(a) * 0.65, z = Math.sin(a) * 0.65;
+    const arm = mesh(box(0.65, 0.07, 0.08), METAL, x / 2, 0, z / 2);
+    arm.rotation.y = -a;
+    const rotor = mesh(box(0.7, 0.02, 0.08), TEAM[side], x, 0.14, z);
+    rotors.push(rotor);
+    group.add(arm, rotor, mesh(cyl(0.06, 0.06, 0.14), DARK, x, 0.06, z));
+  }
+  group.scale.setScalar(1.15);
+  return { group, rotors };
+}

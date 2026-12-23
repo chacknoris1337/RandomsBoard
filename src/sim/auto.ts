@@ -1,7 +1,8 @@
 /** Самостоятельное движение фигур: бить, идти на врага, не подставляться, беречь короля. */
 import { PIECES, Side } from './config';
-import { attacked, Move, movesOf } from './moves';
+import { attacked, idx, Move, movesOf } from './moves';
 import type { Piece, World } from './world';
+import { distField, pawnField } from './path';
 
 const dist = (c1: number, r1: number, c2: number, r2: number) => {
   const a = Math.abs(c1 - c2), b = Math.abs(r1 - r2);
@@ -21,10 +22,13 @@ export function chooseAutoMove(world: World, p: Piece): Move | null {
   const kingLust = 2 + world.time / 8;
   // одни короли: терять нечего, идут в атаку
   const duel = p.type === 'k' && world.army(p.side).length === 1;
-  // цель: ближайший враг, король — приоритетнее
+  // расстояния до врагов в обход камней; король — приоритетнее
+  const field = distField(world.grid.rocks, enemies.map((e) => ({ c: e.c, r: e.r, bonus: e.type === 'k' ? kingLust : 0 })));
+  const here = field[idx(p.c, p.r)];
+  const march = p.type === 'p' ? pawnField(world.grid.rocks, p.side) : null;
   let target = enemies[0], best = Infinity;
   for (const e of enemies) {
-    const d = dist(p.c, p.r, e.c, e.r) - (e.type === 'k' ? kingLust : 0);
+    const d = dist(p.c, p.r, e.c, e.r);
     if (d < best) { best = d; target = e; }
   }
   const king = world.king(p.side);
@@ -45,8 +49,8 @@ export function chooseAutoMove(world: World, p: Piece): Move | null {
       else if (!victim) score -= 6 + dist(m.c, m.r, p.c, p.side === 0 ? 0 : 31);
     } else {
       if (threatened && !danger) score += value * 0.4;
-      if (target) score += (dist(p.c, p.r, target.c, target.r) - dist(m.c, m.r, target.c, target.r)) * 5;
-      if (p.type === 'p') score += 6;
+      if (enemies.length) score += (here - field[idx(m.c, m.r)]) * (march ? 2 : 5);
+      if (march) score += 6 + (march[idx(p.c, p.r)] - march[idx(m.c, m.r)]) * 5;
       // защитники возвращаются, когда враг подошёл к своему королю
       if (king && target && dist(target.c, target.r, king.c, king.r) < 6) score += 8;
     }
