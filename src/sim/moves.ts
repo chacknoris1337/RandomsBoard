@@ -1,4 +1,4 @@
-import { PieceType, Side, SIZE, SLIDE } from './config';
+import { PAWN_ROW, PieceType, Side, SIZE, SLIDE } from './config';
 
 export interface Unit { id: number; type: PieceType; side: Side; c: number; r: number }
 export type Grid<T extends Unit = Unit> = (T | null)[] & { rocks: Uint8Array };
@@ -7,7 +7,7 @@ export const idx = (c: number, r: number) => r * SIZE + c;
 export const inside = (c: number, r: number) => c >= 0 && r >= 0 && c < SIZE && r < SIZE;
 export const forward = (side: Side) => (side === 0 ? 1 : -1);
 export const isRock = (grid: Grid, c: number, r: number) => inside(c, r) && !!grid.rocks[idx(c, r)];
-export const startRow = (side: Side) => (side === 0 ? 1 : SIZE - 2);
+export const startRow = (side: Side) => (side === 0 ? PAWN_ROW : SIZE - 1 - PAWN_ROW);
 
 const DIAG = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
 const ORTHO = [[1, 0], [-1, 0], [0, 1], [0, -1]];

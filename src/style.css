@@ -72,3 +72,8 @@ body.menu #demo-tag { display: block; position: absolute; top: 14px; right: 14px
   body.menu #home { border-right: 0; flex-basis: 20%; }
   .logo, .tagline { display: none; }
 }
+.zones { font-size: 12px; }
+.zones b { font-size: 14px; }
+/* четыре режима должны помещаться в меню на невысоком экране */
+.home-inner nav[data-page="mode"] button { padding: 9px 16px; }
+@media (max-height: 820px) { .home-inner nav.open ~ * { display: none; } .logo { font-size: 48px; } .tagline { display: none; } }

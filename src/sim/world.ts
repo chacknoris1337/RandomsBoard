@@ -1,10 +1,10 @@
 /** Вся игра в реальном времени без графики: update(dt) двигает мир и складывает события. */
 import {
   ability, AbilityId, BOMB, CARPET, CONTROL_TIME, FIGHTER, FLAME, GUN, KING_HIT, MANUAL_COOLDOWN,
-  KING_ARMOR, KING_SHIELD, MINE, MOVE_TIME, DRONE, ROCKS, RESPAWN, REVIVE_SHIELD, TANK, TIME_LIMIT, PIECES, PieceType, POINTS, Side, SIZE,
+  KING_ARMOR, KING_SHIELD, MINE, MOVE_TIME, DRONE, ROCKS, RESPAWN, REVIVE_SHIELD, TANK, PIECES, DOMINATION, MODES, ModeId, PAWN_ROW, SAPPER, setBoard, START_COL, PieceType, POINTS, Side, SIZE,
 } from './config';
 import { attacked, forward, Grid, idx, inside, isRock, Move, movesOf, Unit } from './moves';
-import { distField } from './path';
+import { distField, pawnField } from './path';
 import { chooseAutoMove } from './auto';
 
 export interface Piece extends Unit {
@@ -12,6 +12,8 @@ export interface Piece extends Unit {
   maxHp: number;
   /** секунд до следующего автоматического (или ручного) хода */
   wait: number;
+  /** длительность текущей перезарядки после хода */
+  rest: number;
   fromC: number;
   fromR: number;
   /** прогресс анимации хода 0..1 */
@@ -56,17 +58,28 @@ export type GameEvent =
   | { type: 'wreck'; tank: Tank }
   | { type: 'planedown'; plane: Plane }
   | { type: 'dronedown'; x: number; y: number; side: Side }
+  | { type: 'zone'; zone: Zone; side: Side }
   | { type: 'chip'; x: number; y: number }
   | { type: 'over'; winner: Side | null };
 
 const BACK: PieceType[] = ['r', 'n', 'b', 'q', 'k', 'b', 'n', 'r'];
-export const START_COL = (SIZE - 8) / 2;
+/** область захвата: центр, владелец и прогресс (+1 — игрок, −1 — бот) */
+export interface Zone { x: number; y: number; owner: Side | null; progress: number }
 
 export class World {
   pieces: Piece[] = [];
-  grid: Grid<Piece> = Object.assign(new Array<Piece | null>(SIZE * SIZE).fill(null), { rocks: new Uint8Array(SIZE * SIZE) });
+  grid!: Grid<Piece>;
   drones: Drone[] = [];
-  points = [POINTS.start, POINTS.start];
+  points = [0, 0];
+  zones: Zone[] = [];
+  /** очки победы в захвате точек */
+  score = [0, 0];
+  /** сапёр: скрытые мины, открытые клетки и счётчик изменений для отрисовки */
+  minefield: Uint8Array | null = null;
+  open = new Uint8Array(0);
+  hints = 0;
+  private armedCells: { c: number; r: number; side: Side; delay: number }[] = [];
+  private fields = new Map<string, { at: number; field: Float32Array }>();
   control: (Control | null)[] = [null, null];
   cooldowns: Partial<Record<AbilityId, number>>[] = [{}, {}];
   mines: Mine[] = [];
@@ -85,23 +98,161 @@ export class World {
   private nextId = 1;
   private triggered: { mine: Mine; delay: number }[] = [];
 
-  constructor(public random: () => number = Math.random, setup = true) {
+  get rules() { return MODES[this.mode]; }
+
+  constructor(public random: () => number = Math.random, setup = true, public mode: ModeId = 'classic') {
+    const rules = MODES[mode];
+    setBoard(rules.size, rules.pawnRow);
+    this.grid = Object.assign(new Array<Piece | null>(SIZE * SIZE).fill(null), { rocks: new Uint8Array(SIZE * SIZE) });
+    this.points = [POINTS.start * rules.points, POINTS.start * rules.points];
+    if (mode === 'domination') this.zones = [-10, 0, 10].map((dx) => ({ x: (SIZE - 1) / 2 + dx, y: (SIZE - 1) / 2, owner: null, progress: 0 }));
     if (!setup) return;
     this.buildRocks();
-    for (let i = 0; i < 8; i++) {
-      const c = START_COL + i;
-      this.add(BACK[i], 0, c, 0);
-      this.add('p', 0, c, 1);
-      this.add('p', 1, c, SIZE - 2);
-      this.add(BACK[i], 1, c, SIZE - 1);
+    if (mode === 'sapper') this.buildMinefield();
+    // дополнительные полки (в тотальной войне) стоят по бокам и идут без короля
+    for (let n = 0; n < rules.regiments; n++) {
+      const col = START_COL + (n === 0 ? 0 : n === 1 ? -16 : 16);
+      for (let i = 0; i < 8; i++) {
+        const type = n && BACK[i] === 'k' ? 'q' : BACK[i];
+        this.add(type, 0, col + i, PAWN_ROW - 1);
+        this.add('p', 0, col + i, PAWN_ROW);
+        this.add('p', 1, col + i, SIZE - 1 - PAWN_ROW);
+        this.add(type, 1, col + i, SIZE - PAWN_ROW);
+      }
     }
+  }
+
+  // ───────────── сапёр ─────────────
+
+  private buildMinefield() {
+    const field = (this.minefield = new Uint8Array(SIZE * SIZE));
+    this.open = new Uint8Array(SIZE * SIZE);
+    const from = PAWN_ROW + 3;
+    for (let i = 0; i < SIZE * SIZE; i++) {
+      const r = Math.floor(i / SIZE);
+      if (r < from || r >= SIZE - from) this.open[i] = 1;
+    }
+    // симметрично, чтобы стороны были в равных условиях
+    for (let r = from; r < SIZE / 2; r++)
+      for (let c = 0; c < SIZE; c++) {
+        const i = idx(c, r), j = idx(SIZE - 1 - c, SIZE - 1 - r), roll = this.random();
+        if (roll < SAPPER.density) field[i] = field[j] = 1;
+        else if (roll < SAPPER.density + SAPPER.open) this.open[i] = this.open[j] = 1;
+      }
+  }
+
+  private around(c: number, r: number) {
+    const out: [number, number][] = [];
+    for (let dc = -1; dc <= 1; dc++)
+      for (let dr = -1; dr <= 1; dr++)
+        if ((dc || dr) && inside(c + dc, r + dr)) out.push([c + dc, r + dr]);
+    return out;
+  }
+
+  /** сколько мин рядом с клеткой */
+  minesNear(c: number, r: number) {
+    return this.around(c, r).reduce((n, [x, y]) => n + (this.minefield?.[idx(x, y)] ?? 0), 0);
+  }
+
+  /** открыть клетку; пустые («нули») раскрываются волной */
+  reveal(c: number, r: number) {
+    if (!this.minefield) return;
+    const queue: [number, number][] = [[c, r]];
+    while (queue.length) {
+      const [x, y] = queue.pop()!;
+      const i = idx(x, y);
+      if (this.open[i] || this.minefield[i]) continue;
+      this.open[i] = 1;
+      this.hints++;
+      if (!this.minesNear(x, y)) queue.push(...this.around(x, y));
+    }
+  }
+
+  /** оценка риска только по открытым цифрам — так же, как рассуждал бы игрок */
+  risk(c: number, r: number) {
+    if (!this.minefield || this.open[idx(c, r)]) return 0;
+    let worst = -1;
+    for (const [x, y] of this.around(c, r)) {
+      if (!this.open[idx(x, y)]) continue;
+      const near = this.minesNear(x, y);
+      if (!near) return 0;
+      const hidden = this.around(x, y).filter(([a, b]) => !this.open[idx(a, b)]).length;
+      worst = Math.max(worst, Math.min(1, near / Math.max(1, hidden)));
+    }
+    return worst < 0 ? SAPPER.density : worst;
+  }
+
+  private trip(c: number, r: number, side: Side) {
+    if (!this.minefield?.[idx(c, r)]) return;
+    this.minefield[idx(c, r)] = 0;
+    this.armedCells.push({ c, r, side, delay: MOVE_TIME });
+  }
+
+  private updateMinefield(dt: number) {
+    for (const m of this.armedCells) {
+      if ((m.delay -= dt) > 0) continue;
+      this.hints++;
+      this.reveal(m.c, m.r);
+      this.explode(m.c, m.r, SAPPER.radius, SAPPER.damage, m.side, false, false);
+    }
+    this.armedCells = this.armedCells.filter((m) => m.delay > 0);
+  }
+
+  // ───────────── захват точек ─────────────
+
+  inZone(z: Zone, c: number, r: number) { return Math.abs(c - z.x) <= DOMINATION.half && Math.abs(r - z.y) <= DOMINATION.half; }
+
+  private updateZones(dt: number) {
+    for (const z of this.zones) {
+      let a = 0, b = 0;
+      for (const p of this.pieces) if (p.alive && this.inZone(z, p.c, p.r)) p.side ? b++ : a++;
+      // обе стороны внутри — спор, прогресс стоит
+      if (!!a !== !!b) {
+        const step = (dt * Math.min(3, a || b)) / DOMINATION.capture;
+        const before = z.progress;
+        z.progress = clamp(z.progress + (a ? step : -step), -1, 1);
+        if (z.owner !== null && before * z.progress <= 0) z.owner = null;
+        const side: Side = z.progress > 0 ? 0 : 1;
+        if (Math.abs(z.progress) === 1 && z.owner !== side) {
+          z.owner = side;
+          this.emit({ type: 'zone', zone: z, side });
+        }
+      }
+      if (z.owner !== null) this.score[z.owner] += dt;
+    }
+    const done = this.score.map((s) => s >= DOMINATION.goal);
+    if (done[0] || done[1]) this.over = { winner: this.score[0] === this.score[1] ? null : this.score[0] > this.score[1] ? 0 : 1 };
+  }
+
+  // ───────────── поля путей (кэш) ─────────────
+
+  private cached(key: string, ttl: number, make: () => Float32Array) {
+    let f = this.fields.get(key);
+    if (!f || this.time - f.at >= ttl) this.fields.set(key, (f = { at: this.time, field: make() }));
+    return f.field;
+  }
+
+  /** расстояния до врагов стороны side */
+  enemyField(side: Side, kingLust: number) {
+    return this.cached('e' + side, 0.25, () => distField(this.grid.rocks, this.army(side === 0 ? 1 : 0).map((e) => ({ c: e.c, r: e.r, bonus: e.type === 'k' ? kingLust : 0 }))));
+  }
+
+  pawnPath(side: Side) { return this.cached('p' + side, Infinity, () => pawnField(this.grid.rocks, side)); }
+
+  zoneField(n: number) {
+    return this.cached('z' + n, Infinity, () => {
+      const cells: { c: number; r: number }[] = [];
+      for (let c = 0; c < SIZE; c++) for (let r = 0; r < SIZE; r++) if (this.inZone(this.zones[n], c, r) && !this.grid.rocks[idx(c, r)]) cells.push({ c, r });
+      return distField(this.grid.rocks, cells);
+    });
   }
 
   add(type: PieceType, side: Side, c: number, r: number): Piece {
     const p: Piece = {
       id: this.nextId++, type, side, c, r, fromC: c, fromR: r, t: 1, alive: true, shield: 0, born: { type, c, r },
-      hp: PIECES[type].hp, maxHp: PIECES[type].hp, wait: 1 + this.random() * PIECES[type].cooldown,
+      hp: PIECES[type].hp, maxHp: PIECES[type].hp, wait: 1 + this.random() * PIECES[type].cooldown, rest: 0,
     };
+    if (type === 'k') p.hp = p.maxHp = p.hp * this.rules.kingHp;
     this.pieces.push(p);
     this.grid[idx(c, r)] = p;
     return p;
@@ -113,15 +264,18 @@ export class World {
     const int = (n: number) => Math.floor(this.random() * n);
     for (let attempt = 0; attempt < 20; attempt++) {
       rocks.fill(0);
-      for (let k = 0; k < ROCKS.blobs; k++) {
+      for (let k = 0; k < this.rules.rocks; k++) {
         // часть гряд — обязательно на пути армий, по центру
-        let c = k < 3 ? 9 + int(14) : int(SIZE), r = 6 + int(10);
+        const low = PAWN_ROW + 5;
+        let c = k < 3 ? SIZE / 2 - 7 + int(14) : int(SIZE), r = low + int(SIZE / 2 - low);
         for (let n = ROCKS.min + int(ROCKS.max - ROCKS.min + 1); n > 0; n--) {
           rocks[idx(c, r)] = rocks[idx(SIZE - 1 - c, SIZE - 1 - r)] = 1;
           if (this.random() < 0.6) c = clamp(c + (this.random() < 0.5 ? 1 : -1), 0, SIZE - 1);
-          else r = clamp(r + (this.random() < 0.5 ? 1 : -1), 6, SIZE - 7);
+          else r = clamp(r + (this.random() < 0.5 ? 1 : -1), low, SIZE - 1 - low);
         }
       }
+      for (const z of this.zones)
+        for (let i = 0; i < rocks.length; i++) if (this.inZone(z, i % SIZE, Math.floor(i / SIZE))) rocks[i] = 0;
       const field = distField(rocks, [{ c: 0, r: 0 }]);
       if (field.every((d, i) => rocks[i] || d < 1e4)) return;
     }
@@ -147,7 +301,7 @@ export class World {
     return { x: p.fromC + (p.c - p.fromC) * k, y: p.fromR + (p.r - p.fromR) * k };
   }
 
-  private award(side: Side, n: number) { this.points[side] = Math.min(POINTS.max, this.points[side] + n); }
+  private award(side: Side, n: number) { this.points[side] = Math.min(POINTS.max * this.rules.points, this.points[side] + n * this.rules.points); }
   private emit(e: GameEvent) { this.events.push(e); }
 
   // ───────────── ходы ─────────────
@@ -155,15 +309,18 @@ export class World {
   movePiece(p: Piece, m: Move): boolean {
     if (this.over || !p.alive) return false;
     let { c, r, capture } = m;
+    const startC = p.c, startR = p.r;
     // скользящая фигура «наступает» на первую мину по пути и останавливается на ней
     if (p.type !== 'n') {
       const dc = Math.sign(c - p.c), dr = Math.sign(r - p.r);
       for (let x = p.c + dc, y = p.r + dr; x !== c || y !== r; x += dc, y += dr)
-        if (this.mines.some((q) => q.c === x && q.r === y)) { c = x; r = y; capture = false; break; }
+        if (this.mines.some((q) => q.c === x && q.r === y) || this.minefield?.[idx(x, y)]) { c = x; r = y; capture = false; break; }
     }
     const victim = this.at(c, r);
+    if (victim && (victim.side === p.side || victim.shield > 0)) return false;
+    // после каждого хода фигуре нужна передышка
+    p.wait = p.rest = PIECES[p.type].cooldown * (0.7 + this.random() * 0.7);
     if (victim) {
-      if (victim.side === p.side || victim.shield > 0) return false;
       this.award(p.side, victim.type === 'k' ? POINTS.kingHit : PIECES[victim.type].value);
       this.emit({ type: 'capture', side: p.side, c, r });
       if (victim.type === 'k') {
@@ -190,6 +347,15 @@ export class World {
       this.emit({ type: 'promote', piece: p });
     }
     this.emit({ type: 'move', piece: p });
+    if (this.minefield) {
+      // пройденные клетки открываются
+      if (p.type !== 'n') {
+        const dc = Math.sign(c - startC), dr = Math.sign(r - startR);
+        for (let x = startC + dc, y = startR + dr; x !== c || y !== r; x += dc, y += dr) this.reveal(x, y);
+      }
+      this.trip(c, r, p.side);
+      this.reveal(c, r);
+    }
     const mine = this.mines.find((q) => q.c === c && q.r === r);
     if (mine) {
       this.mines.splice(this.mines.indexOf(mine), 1);
@@ -227,8 +393,9 @@ export class World {
     if (this.grid[idx(p.c, p.r)] === p) this.grid[idx(p.c, p.r)] = null;
     for (const s of [0, 1] as Side[]) if (this.control[s]?.id === p.id) this.control[s] = null;
     this.emit({ type: 'death', piece: p });
-    if (p.type !== 'k') this.fallen[p.side].push(p.born);
-    if (p.type === 'k' && !this.over) {
+    if (p.type !== 'k' || this.mode === 'domination') this.fallen[p.side].push(p.born);
+    // в захвате точек король возрождается: побеждают очки
+    if (p.type === 'k' && this.mode !== 'domination' && !this.over) {
       // если оба короля гибнут одним взрывом — ничья
       this.over = { winner: p.side === 0 ? 1 : 0 };
     }
@@ -246,8 +413,16 @@ export class World {
   }
 
   /** enemiesOf — если задан, свои не страдают (авиация); мины бьют всех */
-  explode(x: number, y: number, radius: number, damage: number, by: Side, enemiesOnly: boolean) {
+  explode(x: number, y: number, radius: number, damage: number, by: Side, enemiesOnly: boolean, clears = true) {
     this.emit({ type: 'explosion', x, y, radius });
+    if (clears && this.minefield)
+      for (let c = Math.ceil(x - radius); c <= x + radius; c++)
+        for (let r = Math.ceil(y - radius); r <= y + radius; r++)
+          if (inside(c, r) && Math.hypot(c - x, r - y) <= radius && !this.open[idx(c, r)]) {
+            this.minefield[idx(c, r)] = 0;
+            this.hints++;
+            this.reveal(c, r);
+          }
     for (const p of [...this.pieces]) {
       if (!p.alive || (enemiesOnly && p.side === by)) continue;
       const q = this.pos(p);
@@ -271,7 +446,7 @@ export class World {
 
   /** есть ли смысл в способности прямо сейчас (не считая цены и перезарядки) */
   available(side: Side, id: AbilityId): boolean {
-    if (id === 'mine') return this.mines.filter((m) => m.side === side).length < MINE.max;
+    if (id === 'mine') return this.mines.filter((m) => m.side === side).length < MINE.max * this.rules.points;
     if (id === 'reserve') return !!this.nextRevive(side);
     if (id === 'drone') return !this.drone(side);
     return true;
@@ -279,23 +454,26 @@ export class World {
 
   /** самая ценная из павших */
   nextRevive(side: Side): Fallen | undefined {
-    return [...this.fallen[side]].sort((a, b) => PIECES[b.type].value - PIECES[a.type].value)[0];
+    return this.fallen[side].filter((f) => f.type !== 'k').sort((a, b) => PIECES[b.type].value - PIECES[a.type].value)[0];
   }
 
   /** случайная клетка на случайном ряду своей половины, по возможности не под боем */
   private spawnSpot(side: Side) {
-    const free: { c: number; r: number }[] = [], safe: typeof free = [];
     const foe: Side = side === 0 ? 1 : 0;
-    for (let row = 0; row < SIZE / 2; row++) {
+    let fallback: { c: number; r: number } | null = null;
+    for (let i = 0; i < 300; i++) {
+      const row = Math.floor(this.random() * (SIZE / 2)), c = Math.floor(this.random() * SIZE);
       const r = side === 0 ? row : SIZE - 1 - row;
-      for (let c = 0; c < SIZE; c++) {
-        if (this.at(c, r) || isRock(this.grid, c, r) || this.mines.some((m) => m.c === c && m.r === r)) continue;
-        free.push({ c, r });
-        if (!attacked(this.grid, c, r, foe)) safe.push({ c, r });
-      }
+      if (this.at(c, r) || isRock(this.grid, c, r) || this.minefield?.[idx(c, r)] || this.mines.some((m) => m.c === c && m.r === r)) continue;
+      if (!attacked(this.grid, c, r, foe)) return { c, r };
+      fallback = { c, r };
     }
-    const list = safe.length ? safe : free;
-    return list.length ? list[Math.floor(this.random() * list.length)] : null;
+    return fallback;
+  }
+
+  private respawnTime(type: PieceType) {
+    // в тотальной войне армия втрое больше — и подкрепления идут чаще
+    return type === 'k' ? DOMINATION.kingRespawn : RESPAWN[type] / this.rules.regiments;
   }
 
   revive(side: Side): boolean {
@@ -314,6 +492,7 @@ export class World {
     const p = this.add(f.type, side, spot.c, spot.r);
     p.born = f;
     p.shield = REVIVE_SHIELD;
+    this.reveal(spot.c, spot.r);
     this.emit({ type: 'revive', piece: p, auto });
     this.afterMove(side);
   }
@@ -321,13 +500,13 @@ export class World {
   /** кто вернётся следующим и через сколько секунд */
   respawn(side: Side): { type: PieceType; left: number } | null {
     const f = this.fallen[side][0];
-    return f ? { type: f.type, left: Math.max(0, RESPAWN[f.type] - this.healing[side]) } : null;
+    return f ? { type: f.type, left: Math.max(0, this.respawnTime(f.type) - this.healing[side]) } : null;
   }
 
   private updateRespawn(dt: number) {
     for (const side of [0, 1] as Side[]) {
       const f = this.fallen[side][0];
-      if (!f || (this.healing[side] += dt) < RESPAWN[f.type]) continue;
+      if (!f || (this.healing[side] += dt) < this.respawnTime(f.type)) continue;
       // некуда — ждём свободной клетки
       const spot = this.spawnSpot(side);
       if (spot) this.bringBack(side, f, spot, true);
@@ -340,7 +519,7 @@ export class World {
     // выезжает из тыла сбоку от своих
     const x = this.random() < 0.5 ? START_COL - 3 : START_COL + 10;
     const heading = (Math.PI / 2) * forward(side);
-    this.tanks.push({ id: this.nextId++, side, x, y: side === 0 ? 0.5 : SIZE - 1.5, heading, turret: heading, hp: TANK.hp, left: TANK.life, reload: 1 });
+    this.tanks.push({ id: this.nextId++, side, x, y: side === 0 ? PAWN_ROW - 0.5 : SIZE - 0.5 - PAWN_ROW, heading, turret: heading, hp: TANK.hp, left: TANK.life, reload: 1 });
     return true;
   }
 
@@ -388,13 +567,14 @@ export class World {
           this.emit({ type: 'cannon', x: t.x, y: t.y, dir: t.turret });
         }
       }
+      this.trip(Math.round(t.x), Math.round(t.y), foe);
       // вражеские фигуры, подобравшиеся вплотную, ломают танк
       const near = this.army(foe).filter((p) => Math.hypot(p.c - t.x, p.r - t.y) <= TANK.meleeRange).length;
       if (near) this.damageTank(t, near * TANK.meleeDps * dt, foe);
       const mine = this.mines.find((m) => Math.hypot(m.c - t.x, m.r - t.y) < 0.8);
       if (mine) {
         this.mines.splice(this.mines.indexOf(mine), 1);
-        this.explode(mine.c, mine.r, MINE.radius, MINE.damage, mine.side, false);
+        this.explode(mine.c, mine.r, MINE.radius, MINE.damage, mine.side, false, false);
       }
     }
   }
@@ -489,7 +669,7 @@ export class World {
   private pay(side: Side, id: AbilityId) {
     const a = ability(id);
     this.points[side] -= a.cost;
-    if (a.cooldown) this.cooldowns[side][id] = a.cooldown;
+    if (a.cooldown) this.cooldowns[side][id] = a.cooldown * this.rules.cooldown;
     this.emit({ type: 'ability', side, id });
   }
 
@@ -518,8 +698,9 @@ export class World {
     if (!p || p.wait > 0) return false;
     const m = this.manualMoves(side).find((m) => m.c === c && m.r === r);
     if (!m) return false;
-    p.wait = MANUAL_COOLDOWN * (p.type === 'p' ? 1.3 : 1);
-    return this.movePiece(p, m);
+    if (!this.movePiece(p, m)) return false;
+    p.wait = p.rest = MANUAL_COOLDOWN * (p.type === 'p' ? 1.3 : 1);
+    return true;
   }
 
   canPlaceMine(side: Side, c: number, r: number) {
@@ -589,15 +770,17 @@ export class World {
     this.updateTanks(dt);
     this.updateShells(dt);
     this.updateDrones(dt);
+    this.updateMinefield(dt);
+    if (!this.over) this.updateZones(dt);
     if (!this.over) this.updateRespawn(dt);
-    if (!this.over && this.time >= TIME_LIMIT) {
-      const [a, b] = [this.king(0)?.hp ?? 0, this.king(1)?.hp ?? 0];
+    if (!this.over && this.time >= this.rules.timeLimit) {
+      const [a, b] = this.mode === 'domination' ? this.score : [this.king(0)?.hp ?? 0, this.king(1)?.hp ?? 0];
       this.over = { winner: a === b ? null : a > b ? 0 : 1 };
     }
     this.pieces = this.pieces.filter((p) => p.alive);
     const over = this.over as World['over'];
     if (over) {
-      if (!this.king(0) && !this.king(1)) over.winner = null;
+      if (this.mode !== 'domination' && !this.king(0) && !this.king(1)) over.winner = null;
       this.control = [null, null];
       this.emit({ type: 'over', winner: over.winner });
     }
@@ -609,9 +792,9 @@ export class World {
       if (!p.alive) continue;
       p.wait -= dt;
       if (p.wait > 0 || this.control[p.side]?.id === p.id) continue;
-      p.wait = PIECES[p.type].cooldown * (0.8 + this.random() * 0.4);
       const m = chooseAutoMove(this, p);
-      if (m) this.movePiece(p, m);
+      // передышку назначает сам ход; если ходить некуда — заглянем позже
+      if (!m || !this.movePiece(p, m)) p.wait = 0.6 + this.random() * 0.8;
     }
   }
 
@@ -655,7 +838,7 @@ export class World {
 
   private updateTriggered(dt: number) {
     for (const t of this.triggered) t.delay -= dt;
-    for (const t of this.triggered.filter((t) => t.delay <= 0)) this.explode(t.mine.c, t.mine.r, MINE.radius, MINE.damage, t.mine.side, false);
+    for (const t of this.triggered.filter((t) => t.delay <= 0)) this.explode(t.mine.c, t.mine.r, MINE.radius, MINE.damage, t.mine.side, false, false);
     this.triggered = this.triggered.filter((t) => t.delay > 0);
   }
 

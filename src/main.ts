@@ -1,6 +1,6 @@
 import './style.css';
 import { Overlay, View } from './render/view';
-import { ABILITIES, ability, AbilityId, PIECES, Side, SIZE, TIME_LIMIT } from './sim/config';
+import { ABILITIES, ability, AbilityId, DOMINATION, ModeId, MODES, PIECES, Side, SIZE } from './sim/config';
 import { Bot, Difficulty } from './sim/bot';
 import { ControlKind, GameEvent, World } from './sim/world';
 import { play, sound, unlockSound } from './ui/sound';
@@ -12,6 +12,7 @@ const canvas = view.renderer.domElement;
 let world = new World();
 let bot = new Bot(world);
 let level: Difficulty = 'normal';
+let mode: ModeId = 'classic';
 let running = false;
 let paused = false;
 /** способность, для которой ждём клик по доске */
@@ -201,7 +202,7 @@ function page(name: string) {
 }
 
 function newDemo() {
-  world = new World();
+  world = new World(Math.random, true, mode);
   demoBots = [new Bot(world, 0, 'hard'), new Bot(world, 1, 'hard')];
   demoOverFor = 0;
   view.reset();
@@ -222,6 +223,7 @@ function showMenu() {
   $('banner').classList.remove('show');
   document.body.classList.add('menu');
   page('main');
+  $('demo-tag').textContent = `⏩ ×4 · ${MODES[mode].name.toLowerCase()}`;
   view.resize();
   view.setDemo(true);
   newDemo();
@@ -233,7 +235,7 @@ function start(chosen: Difficulty) {
   document.body.classList.remove('menu');
   view.setDemo(false);
   view.resize();
-  world = new World();
+  world = new World(Math.random, true, mode);
   bot = new Bot(world, 1, level);
   view.reset();
   pending = null;
@@ -246,9 +248,18 @@ function start(chosen: Difficulty) {
   $('pause').classList.remove('active');
   $('modal').classList.remove('open');
   say('Война началась');
+  banner(MODES[mode].name);
 }
 
 document.querySelectorAll<HTMLButtonElement>('[data-go]').forEach((b) => (b.onclick = () => page(b.dataset.go!)));
+document.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((b) => (b.onclick = () => {
+  mode = b.dataset.mode as ModeId;
+  page('play');
+  // справа сразу показываем выбранный режим
+  view.resize();
+  newDemo();
+  $('demo-tag').textContent = `⏩ ×4 · ${MODES[mode].name.toLowerCase()}`;
+}));
 document.querySelectorAll<HTMLButtonElement>('[data-level]').forEach((b) => (b.onclick = () => start(b.dataset.level as Difficulty)));
 function toggleSound() {
   sound.muted = !sound.muted;
@@ -262,7 +273,10 @@ $('restart').onclick = () => start(level);
 
 function finish(winner: Side | null) {
   const title = winner === 0 ? '🎉 Победа!' : winner === 1 ? '🤖 Бот победил' : '🤝 Ничья';
-  const why = world.time >= TIME_LIMIT ? 'Время вышло: сравнили здоровье королей.' : 'Король пал.';
+  const timeout = world.time >= world.rules.timeLimit;
+  const why = mode === 'domination'
+    ? `Счёт ${Math.floor(world.score[0])} : ${Math.floor(world.score[1])}.`
+    : timeout ? 'Время вышло: сравнили здоровье королей.' : 'Король пал.';
   const session = world;
   setTimeout(() => {
     if (world !== session || !running) return;
@@ -289,6 +303,7 @@ function onEvent(e: GameEvent) {
       break;
     case 'planedown': play('boom'); say(e.plane.side ? '✈️ Истребитель бота сбит!' : '✈️ Ваш истребитель сбит'); banner(e.plane.side ? 'Самолёт бота сбит!' : 'Ваш самолёт сбит!'); break;
     case 'dronedown': play('boom'); say(`${e.side ? 'Дрон бота' : 'Ваш дрон'} сбит`); break;
+    case 'zone': play(e.side ? 'check' : 'buy'); say(`${e.side ? 'Бот захватил' : 'Вы захватили'} точку`); break;
     case 'wreck': play('boom'); say(`${e.tank.side ? 'Танк бота' : 'Ваш танк'} уничтожен`); break;
     case 'check': play('check'); banner(e.by === 0 ? 'Шах боту!' : 'Вам шах!'); break;
     case 'death':
@@ -314,7 +329,10 @@ let statusHtml = '';
 function hud() {
   $('points').textContent = String(Math.floor(world.points[0]));
   $('botpoints').textContent = String(Math.floor(world.points[1]));
-  $('kings').innerHTML = ([0, 1] as Side[]).map((s) => {
+  $('kings').innerHTML = mode === 'domination' ? ([0, 1] as Side[]).map((s) =>
+    `<div class="king"><span>${s ? 'Бот' : 'Вы'}</span><div><i style="width:${Math.min(100, (100 * world.score[s]) / DOMINATION.goal)}%;background:${s ? '#ff5340' : '#3fa9ff'}"></i></div><span>🚩${Math.floor(world.score[s])}</span></div>`).join('')
+    + `<div class="zones">Точки: ${world.zones.map((z) => `<b style="color:${z.owner === null ? '#888' : z.owner ? '#ff5340' : '#3fa9ff'}">⬤</b>`).join(' ')} · до ${DOMINATION.goal}</div>`
+    : ([0, 1] as Side[]).map((s) => {
     const k = world.king(s);
     return `<div class="king"><span>${s ? 'Бот' : 'Вы'}</span><div><i style="width:${k ? (100 * k.hp) / k.maxHp : 0}%;background:${s ? '#ff5340' : '#3fa9ff'}"></i></div><span>♚${k ? Math.ceil(k.hp) : 0}</span></div>`;
   }).join('');
@@ -343,7 +361,7 @@ function hud() {
   } else if (ctl && p) {
     const how = ctl.kind === 'control' ? 'Клик по зелёной клетке — ход' : 'ЛКМ/пробел — огонь, ПКМ или Shift+клик — ход';
     text = `${ability(ctl.kind).icon} ${PIECES[p.type].name}: ещё ${Math.ceil(ctl.left)} с<br>${how}<br><button id="release">Отпустить (X)</button>`;
-  } else text = `⏱ ${clock(world.time)} из ${clock(TIME_LIMIT)}<br>Фигуры: вы ${world.army(0).length} · бот ${world.army(1).length}`;
+  } else text = `⏱ ${clock(world.time)} из ${clock(world.rules.timeLimit)}<br>Фигуры: вы ${world.army(0).length} · бот ${world.army(1).length}`;
   const next = world.respawn(0);
   if (next && !pending) text += `<br>🔄 ${PIECES[next.type].name} вернётся через ${Math.ceil(next.left)} с`;
   if (text !== statusHtml) {

@@ -2,6 +2,7 @@
 import { ability, AbilityId, BOMB, CARPET, DRONE, FLAME, GUN, PIECES, Side, SIZE } from './config';
 import { attacked, idx } from './moves';
 import { distField } from './path';
+import { pathRisk } from './auto';
 import type { ControlKind, Piece, World } from './world';
 
 export type Difficulty = 'easy' | 'normal' | 'hard';
@@ -34,11 +35,11 @@ export class Bot {
     this.drive();
     this.fly(dt);
     if (this.timer > 0) return;
-    this.timer = LEVEL[this.level].think;
+    // в тотальной войне очков вчетверо больше — тратить их надо живее
+    this.timer = LEVEL[this.level].think / w.rules.points;
     const king = w.king(this.side);
-    if (!king) return;
     // король в опасности — спасаем его вручную
-    if (w.isInCheck(this.side) && !w.control[this.side] && w.takeControl(this.side, w.canUse(this.side, 'flame') ? 'flame' : 'control', king.id)) return;
+    if (king && w.isInCheck(this.side) && !w.control[this.side] && w.takeControl(this.side, w.canUse(this.side, 'flame') ? 'flame' : 'control', king.id)) return;
     // в небе чужой истребитель — поднимаем свой на перехват
     if (w.planes.some((p) => p.kind === 'fighter' && p.side !== this.side) && !w.planes.some((p) => p.kind === 'fighter' && p.side === this.side) && w.callFighter(this.side)) return;
     // копить на то, что сейчас бесполезно (некого возрождать), незачем
@@ -60,7 +61,8 @@ export class Bot {
     }
     if (id === 'mine') {
       // на пути вражеской фигуры, которая ближе всех к нашему королю
-      const k = w.king(side)!;
+      const k = w.king(side);
+      if (!k) return false;
       const near = [...this.enemies()].sort((a, b) => Math.hypot(a.c - k.c, a.r - k.r) - Math.hypot(b.c - k.c, b.r - k.r))[0];
       if (!near) return false;
       for (let i = 0; i < 20; i++) {
@@ -134,7 +136,7 @@ export class Bot {
       if (victim) s += PIECES[victim.type].value * 3;
       if (attacked(w.grid, m.c, m.r, foe, p)) s -= PIECES[p.type].value * (p.type === 'k' ? 10 : 0.7);
       if (w.mines.some((q) => q.side === this.side && q.c === m.c && q.r === m.r)) s -= 1000;
-      s += w.random() * 3;
+      s += w.random() * 3 - pathRisk(w, p, m) * 80;
       if (s > top) { top = s; best = m; }
     }
     // под боем или не на позиции — ходим

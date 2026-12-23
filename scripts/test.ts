@@ -196,6 +196,59 @@ for (const id of ['fighter', 'bomb', 'carpet'] as const) { // авиация
   console.log('воздушные бои: сбито', downed, 'из 12');
 }
 
+{ // после хода — перезарядка
+  const w = empty(); kings(w);
+  const r = put(w, 'r', 0, 10, 10);
+  w.movePiece(r, { c: 10, r: 14, capture: false });
+  assert.ok(r.rest >= 2 && r.wait === r.rest);
+}
+{ // сапёр: мины взрываются, цифры верны, клетки открываются
+  seed = 5;
+  const w = new World(rng, true, 'sapper');
+  const mines = w.minefield!;
+  assert.ok(mines.some(Boolean));
+  assert.ok(mines.every((v, i) => !v || !w.open[i]), 'мины скрыты');
+  assert.ok(w.pieces.every((p) => !mines[idx(p.c, p.r)]));
+  const e = new World(rng, false, 'sapper'); kings(e);
+  e.minefield = new Uint8Array(SIZE * SIZE); e.open = new Uint8Array(SIZE * SIZE);
+  e.minefield[idx(10, 12)] = 1;
+  assert.equal(e.minesNear(11, 13), 1);
+  const r = put(e, 'r', 0, 10, 8);
+  e.movePiece(r, { c: 10, r: 14, capture: false });
+  assert.equal(r.r, 12, 'остановилась на мине');
+  run(e, 1);
+  assert.ok(!r.alive);
+  assert.ok(e.open[idx(10, 11)] && !e.minefield[idx(10, 12)]);
+}
+{ // захват точек
+  const w = new World(rng, false, 'domination'); const [, k] = kings(w);
+  const z = w.zones[1];
+  const p = put(w, 'n', 0, 15, 15);
+  assert.ok(w.inZone(z, p.c, p.r));
+  run(w, 5);
+  assert.equal(z.owner, 0);
+  run(w, 10);
+  assert.ok(w.score[0] > 9);
+  w.damage(k, 9999); w.update(0.01);
+  assert.equal(w.over, null, 'гибель короля не конец');
+  run(w, 11);
+  assert.ok(w.king(1), 'король вернулся');
+  w.score[0] = 199.9; run(w, 1);
+  assert.deepEqual(w.over, { winner: 0 });
+}
+{ // тотальная война
+  const w = new World(rng, true, 'total');
+  assert.equal(SIZE, 64);
+  assert.equal(w.pieces.length, 96);
+  assert.equal(w.pieces.filter((p) => p.type === 'k').length, 2);
+  assert.equal(w.points[0], 160);
+  w.points[0] = 4000;
+  w.callTank(0);
+  assert.ok(w.cooldowns[0].tank! < 3, 'почти без перезарядки');
+  new World(rng, false);
+  assert.equal(SIZE, 32);
+}
+
 // бот против бота
 const used = new Set<string>();
 for (const level of ['easy', 'normal', 'hard'] as Difficulty[]) {
@@ -216,6 +269,26 @@ for (const level of ['easy', 'normal', 'hard'] as Difficulty[]) {
     results.push(`${w.over ? ['низ', 'верх'][w.over.winner!] ?? 'ничья' : '—'} ${Math.round(w.time)}с`);
   }
   console.log(level.padEnd(7), results.join(' | '));
+}
+for (const mode of ['sapper', 'domination', 'total'] as const) {
+  const results: string[] = [];
+  for (let game = 0; game < 8; game++) {
+    seed = game * 577 + 29;
+    const w = new World(rng, true, mode);
+    const bots = [new Bot(w, 0), new Bot(w, 1)];
+    let booms = 0, taken = 0;
+    while (!w.over && w.time < 1000) {
+      for (const b of bots) b.update(1 / 30);
+      w.update(1 / 30);
+      for (const e of w.events) { if (e.type === 'explosion') booms++; if (e.type === 'zone') taken++; }
+      w.events.length = 0;
+      const alive = w.pieces.filter((p) => p.alive);
+      assert.equal(new Set(alive.map((p) => `${p.c},${p.r}`)).size, alive.length, 'две фигуры на клетке');
+    }
+    assert.ok(w.over, `${mode}: партия должна кончаться`);
+    results.push(`${['низ', 'верх'][w.over.winner!] ?? 'ничья'} ${Math.round(w.time)}с${mode === 'domination' ? ` (${w.score.map(Math.floor).join(':')}, захватов ${taken})` : ` (взрывов ${booms})`}`);
+  }
+  console.log(mode.padEnd(10), results.join(' | '));
 }
 console.log('способности:', [...used].join(', '));
 assert.equal(used.size, 10, 'бот пользуется всеми способностями');

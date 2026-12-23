@@ -1,7 +1,7 @@
 /** Рисует World: каждый кадр синхронизирует сцену с симуляцией и проигрывает эффекты событий. */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { BOMB, CARPET, DRONE, FIGHTER, FLAME, Side, SIZE, TANK } from '../sim/config';
+import { BOMB, CARPET, DOMINATION, DRONE, FIGHTER, FLAME, PAWN_ROW, Side, SIZE, TANK } from '../sim/config';
 import type { Move } from '../sim/moves';
 import { GameEvent, Piece, World } from '../sim/world';
 import { bombModel, droneModel, rockModel, mineModel, pieceModel, planeModel, SIDE_COLOR, tankModel, weaponModel } from './models';
@@ -21,7 +21,7 @@ export interface Overlay {
   pickOwn: boolean;
 }
 
-interface PieceView { group: THREE.Group; model: THREE.Group; type: string; bar: THREE.Sprite; fill: THREE.Sprite; hp: number; flash: number; shield?: THREE.Mesh }
+interface PieceView { rest: THREE.Mesh; group: THREE.Group; model: THREE.Group; type: string; bar: THREE.Sprite; fill: THREE.Sprite; hp: number; flash: number; shield?: THREE.Mesh }
 
 const flat = (color: string, opacity: number) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false });
 
@@ -52,6 +52,15 @@ export class View {
   private scorches: { mesh: THREE.Mesh; t: number }[] = [];
   private lights: THREE.PointLight[] = [];
   private shake = 0;
+  private board = new THREE.Group();
+  private boardSize = 0;
+  private sun!: THREE.DirectionalLight;
+  /** сапёр: холст с цифрами поверх доски */
+  private hintMap: { canvas: HTMLCanvasElement; texture: THREE.CanvasTexture; mesh: THREE.Mesh; source: Uint8Array; version: number } | null = null;
+  private zoneViews: { fill: THREE.Mesh; edge: THREE.Mesh; flag: THREE.Mesh; pole: THREE.Mesh }[] = [];
+  private zoneSource: unknown = null;
+  private arcs = Array.from({ length: 12 }, (_, i) => new THREE.RingGeometry(0.54, 0.68, 32, 1, Math.PI / 2, ((i + 1) / 12) * Math.PI * 2).rotateX(-Math.PI / 2));
+  private arcMaterial = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.85, depthWrite: false });
   /** ракурс до запуска дрона — вернёмся к нему, когда он взорвётся */
   private beforeDrone: { position: THREE.Vector3; target: THREE.Vector3 } | null = null;
   private drones = new Map<number, ReturnType<typeof droneModel> & { area: THREE.Mesh }>();
@@ -80,7 +89,8 @@ export class View {
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     Object.assign(sun.shadow.camera, { left: -26, right: 26, top: 26, bottom: -26, far: 90 });
-    this.scene.add(sun);
+    this.sun = sun;
+    this.scene.add(sun, this.board);
     this.buildBoard();
     this.scene.add(this.rocks);
     this.fx = new Particles(this.scene, 2600);
@@ -112,6 +122,12 @@ export class View {
   }
 
   private buildBoard() {
+    this.boardSize = SIZE;
+    this.board.clear();
+    const span = SIZE / 2 + 10;
+    Object.assign(this.sun.shadow.camera, { left: -span, right: span, top: span, bottom: -span, far: span * 4 });
+    this.sun.shadow.camera.updateProjectionMatrix();
+    this.sun.position.set(-14, 30, 16).multiplyScalar(SIZE / 32);
     const px = 32;
     const el = document.createElement('canvas');
     el.width = el.height = SIZE * px;
@@ -131,14 +147,100 @@ export class View {
     top.receiveShadow = true;
     const rim = new THREE.Mesh(new THREE.BoxGeometry(SIZE + 1.2, 0.8, SIZE + 1.2), new THREE.MeshStandardMaterial({ color: '#3b2a1d', roughness: 0.6 }));
     rim.position.y = -0.42;
-    this.scene.add(top, rim);
+    this.board.add(top, rim);
+  }
+
+  private syncHints(world: World) {
+    const source = world.minefield;
+    if (this.hintMap && this.hintMap.source !== source) {
+      this.scene.remove(this.hintMap.mesh);
+      this.hintMap.texture.dispose();
+      this.hintMap = null;
+    }
+    if (!source) return;
+    const px = 32;
+    if (!this.hintMap) {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = SIZE * px;
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.anisotropy = 8;
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false }));
+      mesh.position.y = 0.004;
+      this.scene.add(mesh);
+      this.hintMap = { canvas, texture, mesh, source, version: -1 };
+    }
+    if (this.hintMap.version === world.hints) return;
+    this.hintMap.version = world.hints;
+    const c = this.hintMap.canvas.getContext('2d')!;
+    c.clearRect(0, 0, SIZE * px, SIZE * px);
+    c.font = 'bold 24px system-ui, sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    const colors = ['', '#1746d1', '#0c7a1c', '#d01414', '#5b1690', '#8a1010', '#00767a', '#000', '#444'];
+    for (let r = 0; r < SIZE; r++)
+      for (let col = 0; col < SIZE; col++) {
+        const x = col * px, y = (SIZE - 1 - r) * px;
+        if (!world.open[r * SIZE + col]) {
+          // нераскрытая клетка — «крышка», под которой может быть мина
+          c.fillStyle = '#56657e';
+          c.fillRect(x + 1, y + 1, px - 2, px - 2);
+          c.fillStyle = '#7c8ca8';
+          c.fillRect(x + 1, y + 1, px - 2, 3);
+          c.fillRect(x + 1, y + 1, 3, px - 2);
+          continue;
+        }
+        const n = world.minesNear(col, r);
+        if (!n) continue;
+        c.fillStyle = '#ffffffc0';
+        c.fillRect(x + 5, y + 4, px - 10, px - 8);
+        c.fillStyle = colors[n];
+        c.fillText(String(n), x + px / 2, y + px / 2 + 1);
+      }
+    this.hintMap.texture.needsUpdate = true;
+  }
+
+  private syncZones(world: World) {
+    if (this.zoneSource !== world.zones) {
+      this.zoneSource = world.zones;
+      for (const z of this.zoneViews) this.scene.remove(z.fill, z.edge, z.flag, z.pole);
+      const side = DOMINATION.half * 2 + 1;
+      this.zoneViews = world.zones.map((z) => {
+        const fill = new THREE.Mesh(new THREE.PlaneGeometry(side, side).rotateX(-Math.PI / 2), flat('#ffffff', 0.2));
+        const edge = new THREE.Mesh(new THREE.RingGeometry(side * 0.68, side * 0.72, 4, 1, Math.PI / 4).rotateX(-Math.PI / 2), flat('#ffffff', 0.9));
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 5, 8), new THREE.MeshStandardMaterial({ color: '#ddd' }));
+        const flag = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.1, 0.06), new THREE.MeshBasicMaterial({ color: '#ffffff' }));
+        fill.position.set(wx(z.x), 0.012, wz(z.y));
+        edge.position.set(wx(z.x), 0.02, wz(z.y));
+        pole.position.set(wx(z.x), 2.5, wz(z.y));
+        flag.position.set(wx(z.x) + 0.95, 4.4, wz(z.y));
+        this.scene.add(fill, edge, pole, flag);
+        return { fill, edge, flag, pole };
+      });
+    }
+    world.zones.forEach((z, i) => {
+      const view = this.zoneViews[i];
+      const color = z.owner === null ? '#ffffff' : SIDE_COLOR[z.owner];
+      (view.edge.material as THREE.MeshBasicMaterial).color.set(color);
+      (view.flag.material as THREE.MeshBasicMaterial).color.set(color);
+      const fill = view.fill.material as THREE.MeshBasicMaterial;
+      fill.color.set(z.progress ? SIDE_COLOR[z.progress > 0 ? 0 : 1] : '#ffffff');
+      fill.opacity = 0.12 + Math.abs(z.progress) * 0.28;
+      // флаг поднимается по мере захвата
+      view.flag.position.y = 1 + Math.abs(z.progress) * 3.4;
+      view.flag.rotation.y = Math.sin(this.time * 3 + i) * 0.2;
+    });
   }
 
   resetCamera() {
     this.followed = null;
     const narrow = Math.max(1, 1.25 / this.camera.aspect);
-    this.controls.target.set(0, 0, 1);
-    this.camera.position.set(0, 33 * narrow, 27 * narrow);
+    // на большой доске начинаем ближе к своей армии, а не со всего поля
+    const big = SIZE > 32;
+    const z = big ? wz(PAWN_ROW) - 14 : 1;
+    this.controls.target.set(0, 0, z);
+    this.camera.position.set(0, (big ? 42 : 33) * narrow, z + (big ? 34 : 26) * narrow);
+    this.controls.maxDistance = SIZE > 32 ? 170 : 90;
     this.controls.update();
   }
 
@@ -157,7 +259,7 @@ export class View {
 
   private orbit() {
     const angle = Math.sin(performance.now() / 9000) * 0.35;
-    const k = Math.max(1.2, 1.3 / this.camera.aspect);
+    const k = Math.max(1.2, 1.3 / this.camera.aspect) * (SIZE / 32);
     this.camera.position.set(Math.sin(angle) * 30 * k, 33 * k, Math.cos(angle) * 30 * k);
     this.camera.lookAt(0, 0, 1);
   }
@@ -203,9 +305,12 @@ export class View {
     };
     const bar = sprite('#111111', 10), fill = sprite(SIDE_COLOR[p.side], 11);
     bar.position.y = fill.position.y = 2;
-    group.add(model, bar, fill);
+    const rest = new THREE.Mesh(this.arcs[0], this.arcMaterial);
+    rest.position.y = 0.035;
+    rest.visible = false;
+    group.add(model, bar, fill, rest);
     this.scene.add(group);
-    return { group, model, type: p.type, bar, fill, hp: p.hp, flash: 0 };
+    return { rest, group, model, type: p.type, bar, fill, hp: p.hp, flash: 0 };
   }
 
   private syncPieces(world: World, dt: number) {
@@ -223,6 +328,10 @@ export class View {
       // конь прыгает, остальные скользят
       const hop = p.t < 1 ? Math.sin(p.t * Math.PI) * (p.type === 'n' ? 1.4 : 0.25) : 0;
       pv.group.position.set(wx(q.x), hop, wz(q.y));
+      // дуга перезарядки после хода: заполняется, пока фигура отдыхает
+      pv.rest.visible = p.rest > 0 && p.wait > 0;
+      if (pv.rest.visible) pv.rest.geometry = this.arcs[Math.max(0, Math.min(11, Math.floor((1 - p.wait / p.rest) * 12)))];
+      pv.rest.position.y = 0.035 - hop;
       pv.flash = Math.max(0, pv.flash - dt);
       pv.model.position.x = pv.flash ? rnd(0.07) : 0;
       const show = p.type === 'k' || p.hp < p.maxHp;
@@ -570,6 +679,10 @@ export class View {
         if (k) { this.shockwave(wx(k.c), wz(k.r), 4, '#ff2a2a'); this.beam(wx(k.c), wz(k.r), '#ff3030'); this.shake = Math.min(1, this.shake + 0.3); }
         break;
       }
+      case 'zone':
+        this.beam(wx(e.zone.x), wz(e.zone.y), SIDE_COLOR[e.side]);
+        this.shockwave(wx(e.zone.x), wz(e.zone.y), 5, SIDE_COLOR[e.side]);
+        break;
       case 'chip':
         this.burst(wx(e.x), 0.6, wz(e.y), 4, '#c9c6bd', 3);
         break;
@@ -667,6 +780,8 @@ export class View {
   update(world: World, overlay: Overlay, dt: number) {
     this.time += dt;
     this.syncRocks(world);
+    this.syncHints(world);
+    this.syncZones(world);
     this.syncPieces(world, dt);
     this.syncAir(world);
     this.syncTanks(world);
@@ -725,6 +840,7 @@ export class View {
   }
 
   reset() {
+    if (this.boardSize !== SIZE) this.buildBoard();
     for (const pv of this.pieces.values()) this.scene.remove(pv.group);
     for (const d of this.dying) this.scene.remove(d.group);
     for (const g of [...this.planes.values(), ...this.bombs.values(), ...this.shells.values()]) this.scene.remove(g);

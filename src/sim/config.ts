@@ -1,9 +1,34 @@
 /** Все числа баланса в одном месте. */
-export const SIZE = 32;
+export let SIZE = 32;
+/** ряд, на котором стоят пешки игрока (задние фигуры — за ним) */
+export let PAWN_ROW = 1;
+/** левый столбец основного построения */
+export let START_COL = 12;
+/** размер доски задаёт режим; мир в каждый момент только один */
+export function setBoard(size: number, pawnRow: number) {
+  SIZE = size;
+  PAWN_ROW = pawnRow;
+  START_COL = (size - 8) / 2;
+}
+
+export type ModeId = 'classic' | 'sapper' | 'domination' | 'total';
+export const MODES: Record<ModeId, {
+  name: string; size: number; pawnRow: number; regiments: number; rocks: number;
+  /** множитель получаемых очков и перезарядки способностей */
+  points: number; cooldown: number; timeLimit: number; kingHp: number;
+}> = {
+  classic: { name: 'Классика', size: 32, pawnRow: 1, regiments: 1, rocks: 8, points: 1, cooldown: 1, timeLimit: 600, kingHp: 1 },
+  sapper: { name: 'Сапёр', size: 32, pawnRow: 1, regiments: 1, rocks: 0, points: 1, cooldown: 1, timeLimit: 600, kingHp: 1 },
+  domination: { name: 'Захват точек', size: 32, pawnRow: 1, regiments: 1, rocks: 6, points: 1, cooldown: 1, timeLimit: 600, kingHp: 1 },
+  total: { name: 'Тотальная война', size: 64, pawnRow: 9, regiments: 3, rocks: 28, points: 4, cooldown: 0.1, timeLimit: 900, kingHp: 6 },
+};
+
+/** захват точек: очки для победы, секунд на захват одной фигурой */
+export const DOMINATION = { goal: 200, capture: 4, half: 2.5, kingRespawn: 10 };
+/** сапёр: доля мин в средней полосе и доля заранее открытых клеток */
+export const SAPPER = { density: 0.11, open: 0.22, damage: 170, radius: 1.5 };
 /** дальность скользящих фигур — как на обычной доске */
 export const SLIDE = 7;
-/** по истечении этого времени побеждает тот, чей король здоровее */
-export const TIME_LIMIT = 600;
 
 export type Side = 0 | 1; // 0 — игрок, 1 — бот
 export type PieceType = 'p' | 'n' | 'b' | 'r' | 'q' | 'k';
