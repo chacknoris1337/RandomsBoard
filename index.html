@@ -17,10 +17,42 @@
         <button id="pause">⏸ Пауза</button>
         <button id="follow">🎥 Следить</button>
         <button id="mute">🔊</button>
-        <button id="menu">↻ Заново</button>
+        <button id="restart">↻ Заново</button>
+        <button id="menu">☰ Меню</button>
       </div>
     </aside>
+    <section id="home">
+      <div class="home-inner">
+        <div class="logo">♞</div>
+        <h1>Шахматный<br />фронт</h1>
+        <p class="tagline">Шахматы 32×32 в реальном времени</p>
+        <nav data-page="main">
+          <button class="primary" data-go="play">▶ Играть</button>
+          <button data-go="help">📖 Как играть</button>
+          <button id="home-sound">🔊 Звук: вкл</button>
+        </nav>
+        <nav data-page="play">
+          <p>Выберите сложность бота</p>
+          <button class="primary" data-level="easy">Лёгкий<small>бот думает медленно и часто мажет</small></button>
+          <button class="primary" data-level="normal">Средний<small>честный бой</small></button>
+          <button class="primary" data-level="hard">Сложный<small>быстрая реакция и точные удары</small></button>
+          <button data-go="main">← Назад</button>
+        </nav>
+        <nav data-page="help">
+          <ul>
+            <li><b>Цель:</b> уничтожить короля врага. Синие кольца — вы, красные — бот.</li>
+            <li>Фигуры воюют сами. Павшие постепенно возвращаются в тыл, кроме короля.</li>
+            <li>Ходы (+1), взятия и шахи дают очки. Тратьте их на способности клавишами 1–9.</li>
+            <li><b>Управление фигурой:</b> клик по зелёной клетке. С оружием: левая кнопка или пробел — огонь, правая — ход.</li>
+            <li><b>Камера:</b> тянуть мышью — вращать, колесо — масштаб, WASD — двигать, Q/E — крутить, R — общий вид, F — слежение.</li>
+            <li>X — отпустить фигуру, P — пауза.</li>
+          </ul>
+          <button data-go="main">← Назад</button>
+        </nav>
+      </div>
+    </section>
     <main id="stage">
+      <div id="demo-tag">⏩ ×4 · бот против бота</div>
       <div id="banner"></div>
       <div id="modal"></div>
     </main>

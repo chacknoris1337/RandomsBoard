@@ -9,7 +9,12 @@ let seed = 1;
 const rng = () => ((seed = (seed * 48271) % 2147483647) / 2147483647);
 const run = (w: World, sec: number, dt = 1 / 60) => { for (let t = 0; t < sec && !w.over; t += dt) w.update(dt); };
 /** мир только с нужными фигурами; автоходы отключены большой паузой */
-const empty = () => new World(rng, false);
+const empty = (respawn = false) => {
+  const w = new World(rng, false);
+  // в изолированных проверках павшие не должны возвращаться и вмешиваться
+  if (!respawn) (w as unknown as { updateRespawn: () => void }).updateRespawn = () => {};
+  return w;
+};
 const put = (w: World, ...a: Parameters<World['add']>) => Object.assign(w.add(...a), { wait: 1e9 });
 const kings = (w: World) => [put(w, 'k', 0, 0, 0), put(w, 'k', 1, 31, 31)];
 
@@ -113,6 +118,21 @@ for (const id of ['fighter', 'bomb', 'carpet'] as const) { // авиация
   w.explode(t.x, t.y, 3, 5000, 1, true);
   assert.equal(w.tanks.length, 0, 'танк можно уничтожить');
   assert.ok(w.points[1] > before, 'за танк дают очки');
+}
+
+{ // павшие возрождаются сами, по очереди
+  const w = empty(true); kings(w);
+  const a = put(w, 'p', 0, 5, 1), b = put(w, 'q', 0, 8, 0);
+  w.damage(a, 999); w.damage(b, 999);
+  run(w, 3);
+  assert.equal(w.army(0).length, 1);
+  run(w, 1.5);
+  assert.equal(w.army(0).length, 2, 'первой вернулась пешка');
+  run(w, 14);
+  assert.equal(w.army(0).length, 2, 'ферзю нужно больше времени');
+  run(w, 1.5);
+  assert.equal(w.army(0).length, 3);
+  assert.equal(w.respawn(0), null);
 }
 
 // бот против бота

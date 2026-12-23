@@ -1,7 +1,7 @@
 /** Вся игра в реальном времени без графики: update(dt) двигает мир и складывает события. */
 import {
   ability, AbilityId, BOMB, CARPET, CONTROL_TIME, FIGHTER, FLAME, GUN, KING_HIT, MANUAL_COOLDOWN,
-  KING_ARMOR, KING_SHIELD, MINE, MOVE_TIME, REVIVE_SHIELD, TANK, TIME_LIMIT, PIECES, PieceType, POINTS, Side, SIZE,
+  KING_ARMOR, KING_SHIELD, MINE, MOVE_TIME, RESPAWN, REVIVE_SHIELD, TANK, TIME_LIMIT, PIECES, PieceType, POINTS, Side, SIZE,
 } from './config';
 import { attacked, forward, Grid, idx, inside, Move, movesOf, Unit } from './moves';
 import { chooseAutoMove } from './auto';
@@ -47,7 +47,7 @@ export type GameEvent =
   | { type: 'flame'; side: Side; x: number; y: number; dir: number }
   | { type: 'ability'; side: Side; id: AbilityId }
   | { type: 'promote'; piece: Piece }
-  | { type: 'revive'; piece: Piece }
+  | { type: 'revive'; piece: Piece; auto: boolean }
   | { type: 'cannon'; x: number; y: number; dir: number }
   | { type: 'wreck'; tank: Tank }
   | { type: 'over'; winner: Side | null };
@@ -68,6 +68,8 @@ export class World {
   tanks: Tank[] = [];
   shells: Shell[] = [];
   fallen: Fallen[][] = [[], []];
+  /** сколько секунд уже «лечится» первая в очереди */
+  private healing = [0, 0];
   events: GameEvent[] = [];
   time = 0;
   over: { winner: Side | null } | null = null;
@@ -256,13 +258,35 @@ export class World {
     if (!this.canUse(side, 'reserve')) return false;
     const f = this.nextRevive(side)!, spot = this.freeHome(side, f)!;
     this.pay(side, 'reserve');
-    this.fallen[side].splice(this.fallen[side].indexOf(f), 1);
+    this.bringBack(side, f, spot, false);
+    return true;
+  }
+
+  private bringBack(side: Side, f: Fallen, spot: { c: number; r: number }, auto: boolean) {
+    const i = this.fallen[side].indexOf(f);
+    this.fallen[side].splice(i, 1);
+    if (i === 0) this.healing[side] = 0;
     const p = this.add(f.type, side, spot.c, spot.r);
     p.born = f;
     p.shield = REVIVE_SHIELD;
-    this.emit({ type: 'revive', piece: p });
+    this.emit({ type: 'revive', piece: p, auto });
     this.afterMove(side);
-    return true;
+  }
+
+  /** кто вернётся следующим и через сколько секунд */
+  respawn(side: Side): { type: PieceType; left: number } | null {
+    const f = this.fallen[side][0];
+    return f ? { type: f.type, left: Math.max(0, RESPAWN[f.type] - this.healing[side]) } : null;
+  }
+
+  private updateRespawn(dt: number) {
+    for (const side of [0, 1] as Side[]) {
+      const f = this.fallen[side][0];
+      if (!f || (this.healing[side] += dt) < RESPAWN[f.type]) continue;
+      // тыл забит — ждём свободной клетки
+      const spot = this.freeHome(side, f);
+      if (spot) this.bringBack(side, f, spot, true);
+    }
   }
 
   callTank(side: Side): boolean {
@@ -435,6 +459,7 @@ export class World {
     this.updateBullets(dt);
     this.updateTanks(dt);
     this.updateShells(dt);
+    if (!this.over) this.updateRespawn(dt);
     if (!this.over && this.time >= TIME_LIMIT) {
       const [a, b] = [this.king(0)?.hp ?? 0, this.king(1)?.hp ?? 0];
       this.over = { winner: a === b ? null : a > b ? 0 : 1 };

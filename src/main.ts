@@ -138,7 +138,7 @@ addEventListener('blur', () => { firing = { mouse: false, key: false }; keys.cle
 canvas.addEventListener('pointermove', (e) => (pointer = { x: e.clientX, y: e.clientY }));
 
 addEventListener('keydown', (e) => {
-  if (e.ctrlKey || e.metaKey) return;
+  if (e.ctrlKey || e.metaKey || view.demo) return;
   keys.add(e.code);
   const n = Number(e.key);
   if (n >= 1 && n <= ABILITIES.length) choose(ABILITIES[n - 1].id);
@@ -151,7 +151,7 @@ addEventListener('keydown', (e) => {
 });
 addEventListener('keyup', (e) => {
   keys.delete(e.code);
-  if (e.code === 'Space') { e.preventDefault(); firing.key = false; }
+  if (e.code === 'Space') firing.key = false;
 });
 
 function togglePause() {
@@ -167,53 +167,84 @@ function toggleFollow() {
 $('pause').onclick = togglePause;
 $('follow').onclick = toggleFollow;
 $('follow').classList.add('active');
-$('mute').onclick = () => ($('mute').textContent = (sound.muted = !sound.muted) ? '🔇' : '🔊');
-$('menu').onclick = () => showMenu();
 // чтобы пробел не «нажимал» кнопку, на которой остался фокус
 addEventListener('click', (e) => (e.target as HTMLElement).closest('button')?.blur());
 
 // ───────────── меню ─────────────
+
+/** во сколько раз ускорена партия ботов в меню */
+const DEMO_SPEED = 4;
+let demoBots: Bot[] = [];
+let demoOverFor = 0;
 
 function modal(html: string) {
   $('modal').innerHTML = `<div class="card">${html}</div>`;
   $('modal').classList.add('open');
 }
 
+function page(name: string) {
+  document.querySelectorAll<HTMLElement>('[data-page]').forEach((n) => n.classList.toggle('open', n.dataset.page === name));
+}
+
+function newDemo() {
+  world = new World();
+  demoBots = [new Bot(world, 0, 'hard'), new Bot(world, 1, 'hard')];
+  demoOverFor = 0;
+  view.reset();
+  // проматываем вступление, чтобы в кадре сразу шёл бой
+  for (let i = 0; i < 8 / STEP; i++) stepDemo();
+  world.events.length = 0;
+}
+
+function stepDemo() {
+  for (const b of demoBots) b.update(STEP);
+  world.update(STEP);
+}
+
 function showMenu() {
   running = false;
-  modal(`
-    <h2>♞ Шахматный фронт</h2>
-    <p>Доска 32×32. Фигуры воюют сами, в реальном времени. Ходы (+1), взятия и шахи дают очки — тратьте их, чтобы вмешаться. Бот может всё то же самое.</p>
-    <ul>
-      <li><b>Цель:</b> уничтожить короля врага (синие кольца — вы, красные — бот).</li>
-      <li>Шахматный удар отнимает у короля часть здоровья и даёт ему короткий щит. Оружие и бомбы наносят ему половину урона.</li>
-      <li><b>Управление фигурой:</b> клик по зелёной клетке. С оружием: левая кнопка или пробел — огонь, правая — ход.</li>
-      <li><b>Камера:</b> тянуть мышью — вращать, колесо — масштаб, WASD — двигать, Q/E — крутить, R — общий вид.</li>
-      <li>1–9 — способности, X — отпустить фигуру, P — пауза.</li>
-    </ul>
-    <p>Сложность бота:</p>
-    <div class="row">
-      <button class="primary" data-level="easy">Лёгкий</button>
-      <button class="primary" data-level="normal">Средний</button>
-      <button class="primary" data-level="hard">Сложный</button>
-    </div>`);
-  $('modal').querySelectorAll<HTMLButtonElement>('[data-level]').forEach((b) => (b.onclick = () => start(b.dataset.level as Difficulty)));
+  pending = null;
+  $('modal').classList.remove('open');
+  $('banner').classList.remove('show');
+  document.body.classList.add('menu');
+  page('main');
+  view.resize();
+  view.setDemo(true);
+  newDemo();
 }
 
 function start(chosen: Difficulty) {
   unlockSound();
   level = chosen;
+  document.body.classList.remove('menu');
+  view.setDemo(false);
+  view.resize();
   world = new World();
   bot = new Bot(world, 1, level);
   view.reset();
   pending = null;
   paused = false;
   running = true;
+  acc = 0;
   log.length = 0;
+  bannerTimer = 0;
+  $('banner').classList.remove('show');
   $('pause').classList.remove('active');
   $('modal').classList.remove('open');
   say('Война началась');
 }
+
+document.querySelectorAll<HTMLButtonElement>('[data-go]').forEach((b) => (b.onclick = () => page(b.dataset.go!)));
+document.querySelectorAll<HTMLButtonElement>('[data-level]').forEach((b) => (b.onclick = () => start(b.dataset.level as Difficulty)));
+function toggleSound() {
+  sound.muted = !sound.muted;
+  $('mute').textContent = sound.muted ? '🔇' : '🔊';
+  $('home-sound').textContent = sound.muted ? '🔇 Звук: выкл' : '🔊 Звук: вкл';
+}
+$('mute').onclick = toggleSound;
+$('home-sound').onclick = toggleSound;
+$('menu').onclick = showMenu;
+$('restart').onclick = () => start(level);
 
 function finish(winner: Side | null) {
   const title = winner === 0 ? '🎉 Победа!' : winner === 1 ? '🤖 Бот победил' : '🤝 Ничья';
@@ -238,7 +269,10 @@ function onEvent(e: GameEvent) {
     case 'explosion': play('boom'); break;
     case 'capture': play('capture'); break;
     case 'cannon': play('boom'); break;
-    case 'revive': say(`${e.piece.side ? 'Бот вернул' : 'Вы вернули'} в строй: ${PIECES[e.piece.type].name.toLowerCase()}`); break;
+    case 'revive':
+      // в журнал — только заметные возвращения, чтобы пешки не забивали его
+      if (!e.auto || e.piece.type !== 'p') say(`${e.piece.side ? 'У бота вернулась' : 'К вам вернулась'} фигура: ${PIECES[e.piece.type].name.toLowerCase()}`);
+      break;
     case 'wreck': play('boom'); say(`${e.tank.side ? 'Танк бота' : 'Ваш танк'} уничтожен`); break;
     case 'check': play('check'); banner(e.by === 0 ? 'Шах боту!' : 'Вам шах!'); break;
     case 'death':
@@ -287,6 +321,8 @@ function hud() {
     const how = ctl.kind === 'control' ? 'Клик по зелёной клетке — ход' : 'ЛКМ/пробел — огонь, ПКМ или Shift+клик — ход';
     text = `${ability(ctl.kind).icon} ${PIECES[p.type].name}: ещё ${Math.ceil(ctl.left)} с<br>${how}<br><button id="release">Отпустить (X)</button>`;
   } else text = `⏱ ${clock(world.time)} из ${clock(TIME_LIMIT)}<br>Фигуры: вы ${world.army(0).length} · бот ${world.army(1).length}`;
+  const next = world.respawn(0);
+  if (next && !pending) text += `<br>🔄 ${PIECES[next.type].name} вернётся через ${Math.ceil(next.left)} с`;
   if (text !== statusHtml) {
     $('status').innerHTML = statusHtml = text;
     const release = document.getElementById('release');
@@ -313,6 +349,16 @@ view.renderer.setAnimationLoop((now) => {
   const dt = Math.min(0.1, Math.max(0, (now - previous) / 1000));
   previous = now;
   const move = 22 * dt;
+  if (view.demo) {
+    for (acc += dt * DEMO_SPEED; acc >= STEP; acc -= STEP) {
+      stepDemo();
+      // партия кончилась — показываем финал и начинаем новую
+      for (const e of world.events.splice(0)) view.handle(e, world);
+    }
+    if (world.over && (demoOverFor += dt) > 3) newDemo();
+    view.update(world, { moves: [], pickOwn: false }, dt * 2);
+    return;
+  }
   view.pan((+keys.has('KeyD') - +keys.has('KeyA')) * move, (+keys.has('KeyW') - +keys.has('KeyS')) * move);
   view.rotate((+keys.has('KeyE') - +keys.has('KeyQ')) * dt * 1.8);
   view.setArmed(armed());
@@ -323,7 +369,7 @@ view.renderer.setAnimationLoop((now) => {
     const aim = view.aim(pointer.x, pointer.y);
     if (aim) { ctl.aimC = aim.c; ctl.aimR = aim.r; }
   }
-  // за меню фигуры стоят на стартовой расстановке
+  // после конца партии или на паузе мир стоит
   if (running && !paused) {
     acc += dt;
     for (; acc >= STEP; acc -= STEP) {

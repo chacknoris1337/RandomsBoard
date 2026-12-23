@@ -52,6 +52,8 @@ export const MINE = { damage: 170, radius: 1.5, max: 6 };
 export const FIGHTER = { life: 18, speed: 11, turn: 2.6, height: 4.5, fireRange: 11, damage: 9, burst: 6 };
 /** щит только что возрождённой фигуры, секунды */
 export const REVIVE_SHIELD = 3;
+/** павшие возвращаются сами, по одной и в порядке гибели; секунды на каждую */
+export const RESPAWN: Record<PieceType, number> = { p: 4, n: 7, b: 7, r: 10, q: 15, k: Infinity };
 export const TANK = { hp: 420, life: 30, speed: 2.2, turn: 2, keep: 6, range: 11, reload: 2.2, shellSpeed: 20, radius: 1.8, damage: 110, bounty: 60, meleeRange: 1.6, meleeDps: 18 };
 export const BOMB = { radius: 5.5, damage: 240 };
 export const CARPET = { count: 14, length: 20, radius: 2, damage: 95 };

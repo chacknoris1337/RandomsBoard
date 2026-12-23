@@ -45,3 +45,25 @@ button.primary:hover:not(:disabled) { background: #ffdf7a; }
 @media (max-height: 950px) { .ability small { display: none; } .ability > span { grid-row: auto; } }
 /* девять способностей должны помещаться без прокрутки */
 @media (max-height: 950px) { .ability { padding: 4px 10px; } #abilities { gap: 3px; } #log { min-height: 54px; } }
+
+/* главное меню: кнопки слева, партия ботов справа */
+#home, #demo-tag { display: none; }
+body.menu #hud, body.menu #banner { display: none; }
+body.menu #home { display: flex; flex: 1 1 0; min-width: 0; min-height: 0; overflow-y: auto; padding: 24px; background: radial-gradient(circle at 30% 20%, #2b354b, #151a25 70%); border-right: 1px solid #ffffff1c; }
+body.menu #stage { flex: 1 1 0; }
+body.menu #demo-tag { display: block; position: absolute; top: 14px; right: 14px; z-index: 2; padding: 5px 12px; border-radius: 999px; background: #000a; font-size: 13px; pointer-events: none; }
+.home-inner { margin: auto; width: 100%; max-width: 380px; display: flex; flex-direction: column; gap: 14px; }
+.logo { font-size: 72px; line-height: 1; color: #ffd24a; }
+.home-inner h1 { font-size: clamp(32px, 4.5vw, 54px); line-height: 1.05; text-transform: uppercase; letter-spacing: .02em; }
+.tagline { color: #9aa5b8; margin-bottom: 10px; }
+.home-inner nav { display: none; flex-direction: column; gap: 10px; }
+.home-inner nav.open { display: flex; }
+.home-inner nav button { padding: 13px 18px; font-size: 17px; text-align: left; }
+.home-inner nav button small { display: block; font-size: 12px; font-weight: 400; opacity: .7; }
+.home-inner ul { padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
+@media (max-width: 760px) {
+  /* на телефоне: демо сверху, кнопки снизу */
+  body.menu { flex-direction: column-reverse; }
+  body.menu #home { border-right: 0; flex-basis: 20%; }
+  .logo, .tagline { display: none; }
+}

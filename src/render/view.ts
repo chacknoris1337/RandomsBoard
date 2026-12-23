@@ -31,6 +31,8 @@ export class View {
   camera = new THREE.PerspectiveCamera(42, 1, 0.5, 400);
   controls: OrbitControls;
   follow = true;
+  /** витрина в главном меню: камера сама облетает доску */
+  demo = false;
   private fx: Particles;
   private pieces = new Map<number, PieceView>();
   private dying: { group: THREE.Group; t: number }[] = [];
@@ -125,12 +127,24 @@ export class View {
     this.controls.update();
   }
 
-  private resize() {
+  resize() {
     const w = this.host.clientWidth, h = this.host.clientHeight;
     if (!w || !h) return;
     this.renderer.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+  }
+
+  setDemo(on: boolean) {
+    this.demo = on;
+    this.controls.enabled = !on;
+  }
+
+  private orbit() {
+    const angle = Math.sin(performance.now() / 9000) * 0.35;
+    const k = Math.max(1.2, 1.3 / this.camera.aspect);
+    this.camera.position.set(Math.sin(angle) * 30 * k, 33 * k, Math.cos(angle) * 30 * k);
+    this.camera.lookAt(0, 0, 1);
   }
 
   /** при оружии левая кнопка стреляет, а не крутит камеру */
@@ -427,8 +441,12 @@ export class View {
     this.rings.push({ mesh: ring, t: 0, radius });
     const scorch = new THREE.Mesh(new THREE.CircleGeometry(radius * 0.7, 24).rotateX(-Math.PI / 2), flat('#14100c', 0.5));
     scorch.position.set(x, 0.008 + this.scorches.length * 1e-5, z);
-    this.scorches.push({ mesh: scorch, t: 12 });
-    this.scene.add(ring, scorch);
+    this.scene.add(ring);
+    // за краем доски гореть нечему
+    if (Math.max(Math.abs(x), Math.abs(z)) < SIZE / 2) {
+      this.scorches.push({ mesh: scorch, t: 12 });
+      this.scene.add(scorch);
+    }
     const light = this.lights.sort((a, b) => a.intensity - b.intensity)[0];
     light.position.set(x, 3, z);
     light.intensity = 25 * radius;
@@ -475,7 +493,8 @@ export class View {
       this.controls.target.lerp(goal, 1 - Math.exp(-dt * 4));
       this.camera.position.copy(this.controls.target).add(offset);
     } else this.followed = null;
-    this.controls.update();
+    if (this.demo) this.orbit();
+    else this.controls.update();
 
     this.shake *= Math.exp(-dt * 6);
     const s = v(rnd(this.shake), rnd(this.shake), rnd(this.shake));
