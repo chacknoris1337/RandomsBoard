@@ -42,7 +42,7 @@ function banner(text: string) {
 const buttons = ABILITIES.map((a, i) => {
   const b = document.createElement('button');
   b.className = 'ability';
-  b.innerHTML = `<span>${a.icon}</span><b>${i + 1}. ${a.name}</b><em>${a.cost}</em><small>${a.desc}</small><u></u>`;
+  b.innerHTML = `<span>${a.icon}</span><b>${i + 1}. <s>${a.name}</s></b><em>${a.cost}</em><small>${a.desc}</small><u></u>`;
   b.title = a.desc;
   b.onclick = () => choose(a.id);
   $('abilities').append(b);
@@ -52,10 +52,13 @@ const buttons = ABILITIES.map((a, i) => {
 function choose(id: AbilityId) {
   if (!running || paused || world.over) return;
   if (pending === id) return void (pending = null);
-  if (!world.canUse(0, id)) return say(world.points[0] < ability(id).cost ? `Нужно ${ability(id).cost} очков` : 'Пока недоступно');
-  if (id === 'fighter') {
+  if (!world.canUse(0, id)) return say(world.points[0] < ability(id).cost ? `Нужно ${ability(id).cost} очков` : id === 'reserve' && !world.nextRevive(0) ? 'Пока некого возрождать' : 'Пока недоступно');
+  // этим способностям не нужна цель на доске
+  if (id === 'fighter' || id === 'tank' || id === 'reserve') {
     pending = null;
-    world.callFighter(0);
+    if (id === 'fighter') world.callFighter(0);
+    else if (id === 'tank') world.callTank(0);
+    else world.revive(0);
   } else pending = id;
 }
 
@@ -186,7 +189,7 @@ function showMenu() {
       <li>Шахматный удар отнимает у короля часть здоровья и даёт ему короткий щит. Оружие и бомбы наносят ему половину урона.</li>
       <li><b>Управление фигурой:</b> клик по зелёной клетке. С оружием: левая кнопка или пробел — огонь, правая — ход.</li>
       <li><b>Камера:</b> тянуть мышью — вращать, колесо — масштаб, WASD — двигать, Q/E — крутить, R — общий вид.</li>
-      <li>1–7 — способности, X — отпустить фигуру, P — пауза.</li>
+      <li>1–9 — способности, X — отпустить фигуру, P — пауза.</li>
     </ul>
     <p>Сложность бота:</p>
     <div class="row">
@@ -234,6 +237,9 @@ function onEvent(e: GameEvent) {
     case 'flame': play('flame'); break;
     case 'explosion': play('boom'); break;
     case 'capture': play('capture'); break;
+    case 'cannon': play('boom'); break;
+    case 'revive': say(`${e.piece.side ? 'Бот вернул' : 'Вы вернули'} в строй: ${PIECES[e.piece.type].name.toLowerCase()}`); break;
+    case 'wreck': play('boom'); say(`${e.tank.side ? 'Танк бота' : 'Ваш танк'} уничтожен`); break;
     case 'check': play('check'); banner(e.by === 0 ? 'Шах боту!' : 'Вам шах!'); break;
     case 'death':
       if (e.piece.type !== 'p') say(`${e.piece.side ? 'Бот теряет' : 'Вы теряете'}: ${PIECES[e.piece.type].name.toLowerCase()}`);
@@ -267,6 +273,10 @@ function hud() {
     buttons[i].classList.toggle('poor', !world.canUse(0, a.id));
     buttons[i].classList.toggle('active', pending === a.id);
     buttons[i].querySelector('em')!.textContent = cd ? `⏳${Math.ceil(cd)}` : String(a.cost);
+    if (a.id === 'reserve') {
+      const next = world.nextRevive(0);
+      buttons[i].querySelector('s')!.textContent = next ? `${a.name}: ${PIECES[next.type].name.toLowerCase()}` : a.name;
+    }
     buttons[i].querySelector('u')!.style.width = `${Math.min(100, (100 * world.points[0]) / a.cost)}%`;
   });
   const ctl = world.control[0], p = world.controlled(0);

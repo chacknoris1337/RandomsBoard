@@ -1,7 +1,7 @@
 /** Вся игра в реальном времени без графики: update(dt) двигает мир и складывает события. */
 import {
   ability, AbilityId, BOMB, CARPET, CONTROL_TIME, FIGHTER, FLAME, GUN, KING_HIT, MANUAL_COOLDOWN,
-  KING_ARMOR, KING_SHIELD, MINE, MOVE_TIME, TIME_LIMIT, PIECES, PieceType, POINTS, Side, SIZE,
+  KING_ARMOR, KING_SHIELD, MINE, MOVE_TIME, REVIVE_SHIELD, TANK, TIME_LIMIT, PIECES, PieceType, POINTS, Side, SIZE,
 } from './config';
 import { attacked, forward, Grid, idx, inside, Move, movesOf, Unit } from './moves';
 import { chooseAutoMove } from './auto';
@@ -16,9 +16,14 @@ export interface Piece extends Unit {
   /** прогресс анимации хода 0..1 */
   t: number;
   alive: boolean;
-  /** секунды щита (только у короля) */
+  /** секунды щита: у короля после удара и у возрождённой фигуры */
   shield: number;
+  /** кем и где фигура начинала — такой она вернётся из резерва */
+  born: Fallen;
 }
+export interface Fallen { type: PieceType; c: number; r: number }
+export interface Tank { id: number; side: Side; x: number; y: number; heading: number; turret: number; hp: number; left: number; reload: number }
+export interface Shell { id: number; side: Side; x: number; y: number; tx: number; ty: number; left: number }
 export type ControlKind = 'control' | 'gun' | 'flame';
 export interface Control { id: number; kind: ControlKind; left: number; trigger: boolean; aimC: number; aimR: number; reload: number }
 export interface Mine { id: number; side: Side; c: number; r: number }
@@ -42,6 +47,9 @@ export type GameEvent =
   | { type: 'flame'; side: Side; x: number; y: number; dir: number }
   | { type: 'ability'; side: Side; id: AbilityId }
   | { type: 'promote'; piece: Piece }
+  | { type: 'revive'; piece: Piece }
+  | { type: 'cannon'; x: number; y: number; dir: number }
+  | { type: 'wreck'; tank: Tank }
   | { type: 'over'; winner: Side | null };
 
 const BACK: PieceType[] = ['r', 'n', 'b', 'q', 'k', 'b', 'n', 'r'];
@@ -57,6 +65,9 @@ export class World {
   bullets: Bullet[] = [];
   planes: Plane[] = [];
   bombs: Bomb[] = [];
+  tanks: Tank[] = [];
+  shells: Shell[] = [];
+  fallen: Fallen[][] = [[], []];
   events: GameEvent[] = [];
   time = 0;
   over: { winner: Side | null } | null = null;
@@ -77,7 +88,7 @@ export class World {
 
   add(type: PieceType, side: Side, c: number, r: number): Piece {
     const p: Piece = {
-      id: this.nextId++, type, side, c, r, fromC: c, fromR: r, t: 1, alive: true, shield: 0,
+      id: this.nextId++, type, side, c, r, fromC: c, fromR: r, t: 1, alive: true, shield: 0, born: { type, c, r },
       hp: PIECES[type].hp, maxHp: PIECES[type].hp, wait: 1 + this.random() * PIECES[type].cooldown,
     };
     this.pieces.push(p);
@@ -176,6 +187,7 @@ export class World {
     if (this.grid[idx(p.c, p.r)] === p) this.grid[idx(p.c, p.r)] = null;
     for (const s of [0, 1] as Side[]) if (this.control[s]?.id === p.id) this.control[s] = null;
     this.emit({ type: 'death', piece: p });
+    if (p.type !== 'k') this.fallen[p.side].push(p.born);
     if (p.type === 'k' && !this.over) {
       // если оба короля гибнут одним взрывом — ничья
       this.over = { winner: p.side === 0 ? 1 : 0 };
@@ -202,12 +214,124 @@ export class World {
       const d = Math.hypot(q.x - x, q.y - y);
       if (d <= radius) this.damage(p, damage * (1 - 0.6 * (d / radius)), by);
     }
+    for (const t of [...this.tanks]) {
+      if (enemiesOnly && t.side === by) continue;
+      const d = Math.hypot(t.x - x, t.y - y);
+      if (d <= radius + 0.5) this.damageTank(t, damage * (1 - 0.6 * Math.min(1, d / radius)), by);
+    }
   }
 
   // ───────────── способности ─────────────
 
   canUse(side: Side, id: AbilityId): boolean {
-    return !this.over && this.points[side] >= ability(id).cost && !this.cooldowns[side][id] && (id !== 'mine' || this.mines.filter((m) => m.side === side).length < MINE.max);
+    return !this.over && this.points[side] >= ability(id).cost && !this.cooldowns[side][id] && this.available(side, id);
+  }
+
+  /** есть ли смысл в способности прямо сейчас (не считая цены и перезарядки) */
+  available(side: Side, id: AbilityId): boolean {
+    if (id === 'mine') return this.mines.filter((m) => m.side === side).length < MINE.max;
+    if (id === 'reserve') return !!this.nextRevive(side) && !!this.freeHome(side, this.nextRevive(side)!);
+    return true;
+  }
+
+  /** самая ценная из павших */
+  nextRevive(side: Side): Fallen | undefined {
+    return [...this.fallen[side]].sort((a, b) => PIECES[b.type].value - PIECES[a.type].value)[0];
+  }
+
+  /** родная клетка или ближайшая свободная в тылу */
+  private freeHome(side: Side, f: Fallen) {
+    let best: { c: number; r: number } | null = null, top = Infinity;
+    for (let row = 0; row < 6; row++) {
+      const r = side === 0 ? row : SIZE - 1 - row;
+      for (let c = 0; c < SIZE; c++) {
+        const d = Math.hypot(c - f.c, r - f.r);
+        if (d < top && !this.at(c, r) && !this.mines.some((m) => m.c === c && m.r === r)) { best = { c, r }; top = d; }
+      }
+    }
+    return best;
+  }
+
+  revive(side: Side): boolean {
+    if (!this.canUse(side, 'reserve')) return false;
+    const f = this.nextRevive(side)!, spot = this.freeHome(side, f)!;
+    this.pay(side, 'reserve');
+    this.fallen[side].splice(this.fallen[side].indexOf(f), 1);
+    const p = this.add(f.type, side, spot.c, spot.r);
+    p.born = f;
+    p.shield = REVIVE_SHIELD;
+    this.emit({ type: 'revive', piece: p });
+    this.afterMove(side);
+    return true;
+  }
+
+  callTank(side: Side): boolean {
+    if (!this.canUse(side, 'tank')) return false;
+    this.pay(side, 'tank');
+    // выезжает из тыла сбоку от своих
+    const x = this.random() < 0.5 ? START_COL - 3 : START_COL + 10;
+    const heading = (Math.PI / 2) * forward(side);
+    this.tanks.push({ id: this.nextId++, side, x, y: side === 0 ? 0.5 : SIZE - 1.5, heading, turret: heading, hp: TANK.hp, left: TANK.life, reload: 1 });
+    return true;
+  }
+
+  damageTank(t: Tank, amount: number, by?: Side) {
+    if (t.hp <= 0) return;
+    t.hp -= amount;
+    if (t.hp > 0) return;
+    if (by !== undefined && by !== t.side) this.award(by, TANK.bounty);
+    this.tanks.splice(this.tanks.indexOf(t), 1);
+    this.emit({ type: 'wreck', tank: t });
+  }
+
+  private updateTanks(dt: number) {
+    for (const t of [...this.tanks]) {
+      t.left -= dt;
+      t.reload -= dt;
+      if (t.left <= 0) { this.tanks.splice(this.tanks.indexOf(t), 1); continue; }
+      const foe: Side = t.side === 0 ? 1 : 0;
+      const targets = [...this.army(foe).map((p) => this.pos(p)), ...this.tanks.filter((o) => o.side === foe)];
+      let goal: { x: number; y: number } | null = null, best = Infinity;
+      for (const q of targets) {
+        const d = Math.hypot(q.x - t.x, q.y - t.y);
+        if (d < best) { best = d; goal = q; }
+      }
+      if (goal) {
+        const want = Math.atan2(goal.y - t.y, goal.x - t.x);
+        const turn = angleDiff(want, t.heading);
+        t.heading += Math.sign(turn) * Math.min(Math.abs(turn), TANK.turn * dt);
+        const aim = angleDiff(want, t.turret);
+        t.turret += Math.sign(aim) * Math.min(Math.abs(aim), TANK.turn * 2 * dt);
+        if (best > TANK.keep && Math.abs(turn) < 0.8) {
+          t.x = clamp(t.x + Math.cos(t.heading) * TANK.speed * dt, 0, SIZE - 1);
+          t.y = clamp(t.y + Math.sin(t.heading) * TANK.speed * dt, 0, SIZE - 1);
+        }
+        if (t.reload <= 0 && best <= TANK.range && Math.abs(aim) < 0.15) {
+          t.reload = TANK.reload;
+          this.shells.push({ id: this.nextId++, side: t.side, x: t.x, y: t.y, tx: goal.x, ty: goal.y, left: best / TANK.shellSpeed });
+          this.emit({ type: 'cannon', x: t.x, y: t.y, dir: t.turret });
+        }
+      }
+      // вражеские фигуры, подобравшиеся вплотную, ломают танк
+      const near = this.army(foe).filter((p) => Math.hypot(p.c - t.x, p.r - t.y) <= TANK.meleeRange).length;
+      if (near) this.damageTank(t, near * TANK.meleeDps * dt, foe);
+      const mine = this.mines.find((m) => Math.hypot(m.c - t.x, m.r - t.y) < 0.8);
+      if (mine) {
+        this.mines.splice(this.mines.indexOf(mine), 1);
+        this.explode(mine.c, mine.r, MINE.radius, MINE.damage, mine.side, false);
+      }
+    }
+  }
+
+  private updateShells(dt: number) {
+    for (const s of this.shells) {
+      const k = Math.min(1, dt / s.left);
+      s.x += (s.tx - s.x) * k;
+      s.y += (s.ty - s.y) * k;
+      s.left -= dt;
+      if (s.left <= 0) this.explode(s.tx, s.ty, TANK.radius, TANK.damage, s.side, true);
+    }
+    this.shells = this.shells.filter((s) => s.left > 0);
   }
 
   private pay(side: Side, id: AbilityId) {
@@ -309,6 +433,8 @@ export class World {
     this.updatePlanes(dt);
     this.updateBombs(dt);
     this.updateBullets(dt);
+    this.updateTanks(dt);
+    this.updateShells(dt);
     if (!this.over && this.time >= TIME_LIMIT) {
       const [a, b] = [this.king(0)?.hp ?? 0, this.king(1)?.hp ?? 0];
       this.over = { winner: a === b ? null : a > b ? 0 : 1 };
@@ -359,6 +485,10 @@ export class World {
           const d = Math.hypot(to.x - from.x, to.y - from.y);
           const off = Math.abs(angleDiff(Math.atan2(to.y - from.y, to.x - from.x), dir));
           if (d <= FLAME.range && (off <= FLAME.angle || d < 1.5 && off < 1.2)) this.damage(q, FLAME.dps * dt, side);
+        }
+        for (const q of [...this.tanks]) {
+          const d = Math.hypot(q.x - from.x, q.y - from.y);
+          if (q.side !== side && d <= FLAME.range && Math.abs(angleDiff(Math.atan2(q.y - from.y, q.x - from.x), dir)) <= FLAME.angle) this.damageTank(q, FLAME.dps * dt, side);
         }
       }
     }
@@ -419,8 +549,8 @@ export class World {
     pl.y += Math.sin(pl.heading) * FIGHTER.speed * dt;
     if (leaving || pl.reload > 0) return;
     let target: { x: number; y: number } | null = null, best = FIGHTER.fireRange;
-    for (const e of this.army(pl.side === 0 ? 1 : 0)) {
-      const q = this.pos(e);
+    const foe: Side = pl.side === 0 ? 1 : 0;
+    for (const q of [...this.army(foe).map((e) => this.pos(e)), ...this.tanks.filter((t) => t.side === foe)]) {
       const d = Math.hypot(q.x - pl.x, q.y - pl.y);
       if (d < best && d > 1.5 && Math.abs(angleDiff(Math.atan2(q.y - pl.y, q.x - pl.x), pl.heading)) < 0.5) { best = d; target = q; }
     }
@@ -464,6 +594,12 @@ export class World {
         if (hit) {
           this.damage(hit, b.damage, b.side);
           b.left = 0;
+        } else {
+          const tank = this.tanks.find((t) => t.side !== b.side && Math.hypot(t.x - b.x, t.y - b.y) < reach + 0.5);
+          if (tank) {
+            this.damageTank(tank, b.damage, b.side);
+            b.left = 0;
+          }
         }
       }
       if (b.left <= 1e-4) b.left = 0;

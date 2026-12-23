@@ -19,7 +19,7 @@ export class Bot {
   }
 
   private nextWish(): AbilityId {
-    const pool: AbilityId[] = ['control', 'mine', 'mine', 'gun', 'gun', 'flame', 'flame', 'bomb', 'bomb', 'fighter', 'carpet'];
+    const pool: AbilityId[] = ['control', 'mine', 'mine', 'gun', 'gun', 'flame', 'flame', 'bomb', 'bomb', 'fighter', 'carpet', 'reserve', 'reserve', 'tank', 'tank'];
     return pool[Math.floor(this.world.random() * pool.length)];
   }
 
@@ -35,7 +35,8 @@ export class Bot {
     if (!king) return;
     // король в опасности — спасаем его вручную
     if (w.isInCheck(this.side) && !w.control[this.side] && w.takeControl(this.side, w.canUse(this.side, 'flame') ? 'flame' : 'control', king.id)) return;
-    if (this.use(this.wish) || w.random() < 1 - LEVEL[this.level].save) this.wish = this.nextWish();
+    // копить на то, что сейчас бесполезно (некого возрождать), незачем
+    if (this.use(this.wish) || !w.available(this.side, this.wish) || w.random() < 1 - LEVEL[this.level].save) this.wish = this.nextWish();
   }
 
   private enemies() { return this.world.army(this.side === 0 ? 1 : 0); }
@@ -44,6 +45,8 @@ export class Bot {
     const w = this.world, side = this.side;
     if (!w.canUse(side, id)) return false;
     if (id === 'fighter') return w.callFighter(side);
+    if (id === 'reserve') return w.revive(side);
+    if (id === 'tank') return w.callTank(side);
     if (id === 'bomb' || id === 'carpet') {
       const t = this.cluster(id === 'bomb' ? BOMB.radius : CARPET.length / 3);
       return !!t && w.callBomber(side, id, t.c, t.r);
@@ -86,18 +89,20 @@ export class Bot {
     const w = this.world;
     const ctl = w.control[this.side], p = w.controlled(this.side);
     if (!ctl || !p) return;
+    const foe: Side = this.side === 0 ? 1 : 0;
     const enemies = this.enemies();
     if (!enemies.length) return;
     const range = ctl.kind === 'gun' ? GUN.range - 1 : ctl.kind === 'flame' ? FLAME.range - 0.5 : 0;
     const d = (e: Piece) => Math.hypot(e.c - p.c, e.r - p.r);
     const target = [...enemies].sort((a, b) => d(a) - d(b) - (a.type === 'k' ? 4 : 0) + (b.type === 'k' ? 4 : 0))[0];
     const err = LEVEL[this.level].aimError * 0.5;
-    ctl.trigger = d(target) <= range;
-    ctl.aimC = target.c + Math.sin(w.time * 5) * err;
-    ctl.aimR = target.r + Math.cos(w.time * 7) * err;
+    // вражеский танк в зоне поражения — сначала он
+    const tank = w.tanks.find((t) => t.side === foe && Math.hypot(t.x - p.c, t.y - p.r) <= range);
+    ctl.trigger = !!tank || d(target) <= range;
+    ctl.aimC = (tank ? tank.x : target.c) + Math.sin(w.time * 5) * err;
+    ctl.aimR = (tank ? tank.y : target.r) + Math.cos(w.time * 7) * err;
     if (this.stepTimer > 0 || p.wait > 0) return;
     this.stepTimer = LEVEL[this.level].step;
-    const foe: Side = this.side === 0 ? 1 : 0;
     let best = null, top = -Infinity;
     for (const m of w.manualMoves(this.side)) {
       const victim = w.at(m.c, m.r);

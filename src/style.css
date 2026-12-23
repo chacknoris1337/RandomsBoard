@@ -18,6 +18,7 @@ button.active { border-color: #ffe23d; background: #5c4c17; }
 .ability > span { grid-row: span 2; font-size: 19px; }
 .ability em { font-style: normal; color: #ffd24a; font-weight: 700; }
 .ability small { grid-column: 2 / 4; color: #9aa5b8; font-size: 11px; line-height: 1.25; }
+.ability s { text-decoration: none; }
 .ability.poor { opacity: .5; }
 .ability u { position: absolute; left: 0; bottom: 0; height: 3px; background: #ffd24a; }
 #status { min-height: 58px; border-radius: 8px; background: #ffffff0c; padding: 8px 10px; font-size: 13px; }
@@ -42,3 +43,5 @@ button.primary:hover:not(:disabled) { background: #ffdf7a; }
 #hud > * { flex-shrink: 0; }
 /* на невысоких экранах описания способностей уходят в подсказки */
 @media (max-height: 950px) { .ability small { display: none; } .ability > span { grid-row: auto; } }
+/* девять способностей должны помещаться без прокрутки */
+@media (max-height: 950px) { .ability { padding: 4px 10px; } #abilities { gap: 3px; } #log { min-height: 54px; } }

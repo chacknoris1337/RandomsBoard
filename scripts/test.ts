@@ -82,6 +82,39 @@ for (const id of ['fighter', 'bomb', 'carpet'] as const) { // авиация
   assert.equal(w.planes.length + w.bombs.length + w.bullets.length, 0, `${id}: самолёт улетел`);
 }
 
+{ // резерв
+  const w = empty(); kings(w);
+  w.points[0] = 1000;
+  assert.ok(!w.revive(0), 'некого возрождать');
+  const q = put(w, 'q', 0, 15, 0), pawn = put(w, 'p', 0, 5, 1);
+  w.damage(pawn, 999); w.damage(q, 999); w.update(0.01);
+  put(w, 'n', 1, 15, 0);
+  assert.ok(w.revive(0));
+  const back = w.army(0).find((p) => p.type === 'q')!;
+  assert.ok(back && back.r < 6 && !(back.c === 15 && back.r === 0), 'ферзь вернулся рядом с занятой клеткой');
+  assert.ok(back.shield > 0);
+  assert.equal(w.points[0], 1000 - ability('reserve').cost);
+  assert.equal(w.fallen[0].length, 1);
+}
+{ // танк
+  const w = empty(); kings(w);
+  w.points[0] = w.points[1] = 1000;
+  const foe = put(w, 'r', 1, 14, 16), own = put(w, 'p', 0, 14, 15);
+  assert.ok(w.callTank(0));
+  run(w, 20);
+  assert.ok(!foe.alive, 'танк доехал и уничтожил');
+  assert.equal(own.hp, own.maxHp, 'танк не ранит своих');
+  run(w, 15);
+  assert.equal(w.tanks.length + w.shells.length, 0, 'танк уезжает по таймеру');
+  w.cooldowns = [{}, {}];
+  w.callTank(0);
+  w.points[1] = 0;
+  const t = w.tanks[0], before = w.points[1];
+  w.explode(t.x, t.y, 3, 5000, 1, true);
+  assert.equal(w.tanks.length, 0, 'танк можно уничтожить');
+  assert.ok(w.points[1] > before, 'за танк дают очки');
+}
+
 // бот против бота
 const used = new Set<string>();
 for (const level of ['easy', 'normal', 'hard'] as Difficulty[]) {
@@ -104,5 +137,5 @@ for (const level of ['easy', 'normal', 'hard'] as Difficulty[]) {
   console.log(level.padEnd(7), results.join(' | '));
 }
 console.log('способности:', [...used].join(', '));
-assert.equal(used.size, 7, 'бот пользуется всеми способностями');
+assert.equal(used.size, 9, 'бот пользуется всеми способностями');
 console.log('OK');

@@ -132,6 +132,21 @@ export function bombModel(radius: number): THREE.Group {
   return g;
 }
 
+/** Корпус смотрит вдоль +X; башня вращается отдельно. */
+export function tankModel(side: Side): { group: THREE.Group; hull: THREE.Group; turret: THREE.Group } {
+  const group = new THREE.Group(), hull = new THREE.Group(), turret = new THREE.Group();
+  const paint = std(side ? '#8a3f34' : '#4d6f52', 0.6, 0.3);
+  hull.add(mesh(box(2, 0.45, 1.05), paint, 0, 0.42, 0));
+  for (const s of [-1, 1]) {
+    hull.add(mesh(box(2.2, 0.45, 0.36), DARK, 0, 0.24, s * 0.66), mesh(box(1.8, 0.06, 0.1), TEAM[side], 0, 0.5, s * 0.8));
+  }
+  const gun = mesh(cyl(0.09, 0.09, 1.5), METAL, 1.05, 0.9, 0);
+  gun.rotation.z = Math.PI / 2;
+  turret.add(mesh(cyl(0.4, 0.5, 0.42), paint, 0, 0.86, 0), gun, mesh(cyl(0.17, 0.17, 0.12), DARK, -0.1, 1.12, 0));
+  group.add(hull, turret);
+  return { group, hull, turret };
+}
+
 export function mineModel(): { group: THREE.Group; lamp: THREE.Mesh } {
   const group = new THREE.Group();
   const lamp = mesh(ball(0.09), new THREE.MeshBasicMaterial({ color: '#ff2a2a' }), 0, 0.22, 0);

@@ -1,10 +1,10 @@
 /** Рисует World: каждый кадр синхронизирует сцену с симуляцией и проигрывает эффекты событий. */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { BOMB, CARPET, FIGHTER, FLAME, Side, SIZE } from '../sim/config';
+import { BOMB, CARPET, FIGHTER, FLAME, Side, SIZE, TANK } from '../sim/config';
 import type { Move } from '../sim/moves';
 import { GameEvent, Piece, World } from '../sim/world';
-import { bombModel, mineModel, pieceModel, planeModel, SIDE_COLOR, weaponModel } from './models';
+import { bombModel, mineModel, pieceModel, planeModel, SIDE_COLOR, tankModel, weaponModel } from './models';
 import { Particles } from './particles';
 
 export const wx = (c: number) => c - (SIZE - 1) / 2;
@@ -36,6 +36,8 @@ export class View {
   private dying: { group: THREE.Group; t: number }[] = [];
   private planes = new Map<number, THREE.Group>();
   private bombs = new Map<number, THREE.Group>();
+  private shells = new Map<number, THREE.Group>();
+  private tanks = new Map<number, ReturnType<typeof tankModel> & { bar: THREE.Sprite }>();
   private mines = new Map<number, ReturnType<typeof mineModel>>();
   private tracers: THREE.InstancedMesh;
   private moveMarks: THREE.Mesh[] = [];
@@ -263,6 +265,35 @@ export class View {
     this.tracers.instanceMatrix.needsUpdate = true;
   }
 
+  private syncTanks(world: World) {
+    const seen = new Set<number>();
+    for (const t of world.tanks) {
+      seen.add(t.id);
+      let tv = this.tanks.get(t.id);
+      if (!tv) {
+        const bar = new THREE.Sprite(new THREE.SpriteMaterial({ color: SIDE_COLOR[t.side], depthTest: false }));
+        bar.position.y = 1.9;
+        bar.renderOrder = 11;
+        this.tanks.set(t.id, (tv = { ...tankModel(t.side), bar }));
+        tv.group.add(bar);
+        this.scene.add(tv.group);
+      }
+      tv.group.position.set(wx(t.x), 0, wz(t.y));
+      tv.hull.rotation.y = t.heading;
+      tv.turret.rotation.y = t.turret;
+      tv.bar.scale.set(2 * Math.max(0, t.hp / TANK.hp), 0.16, 1);
+    }
+    for (const [id, tv] of this.tanks) if (!seen.has(id)) { this.scene.remove(tv.group); this.tanks.delete(id); }
+    this.syncMap(world.shells, this.shells, () => {
+      const g = new THREE.Group();
+      g.add(new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 8), new THREE.MeshBasicMaterial({ color: '#ffd27a' })));
+      return g;
+    }, (s, g) => {
+      g.position.set(wx(s.x), 0.9, wz(s.y));
+      this.fx.spawn({ pos: g.position.clone(), life: 0.25, size: 0.4, end: 0.1, color: '#ff9a30', glow: true });
+    });
+  }
+
   private syncMines(world: World) {
     // чужие мины не видны
     const own = world.mines.filter((m) => m.side === 0);
@@ -356,6 +387,9 @@ export class View {
       case 'death': this.burst(wx(e.piece.c), 0.6, wz(e.piece.r), 18, e.piece.side ? '#8a3b34' : '#e8dcb8', 5); break;
       case 'capture': this.burst(wx(e.c), 0.5, wz(e.r), 10, '#ffd05a', 4); break;
       case 'promote': this.burst(wx(e.piece.c), 1, wz(e.piece.r), 30, '#ffe866', 4); break;
+      case 'revive': this.burst(wx(e.piece.c), 0.8, wz(e.piece.r), 30, '#7dffb0', 4); break;
+      case 'cannon': this.fx.spawn({ pos: v(wx(e.x) + Math.cos(e.dir) * 1.9, 0.9, wz(e.y) - Math.sin(e.dir) * 1.9), life: 0.14, size: 1.5, color: '#ffd060', glow: true }); break;
+      case 'wreck': this.explosion(wx(e.tank.x), wz(e.tank.y), 2.5); break;
       case 'explosion': this.explosion(wx(e.x), wz(e.y), e.radius); break;
       case 'flame': {
         for (let i = 0; i < 3; i++) {
@@ -405,6 +439,7 @@ export class View {
     this.time += dt;
     this.syncPieces(world, dt);
     this.syncAir(world);
+    this.syncTanks(world);
     this.syncMines(world);
     this.syncOverlay(world, overlay);
     this.syncWeapon(world);
@@ -452,12 +487,15 @@ export class View {
   reset() {
     for (const pv of this.pieces.values()) this.scene.remove(pv.group);
     for (const d of this.dying) this.scene.remove(d.group);
-    for (const g of [...this.planes.values(), ...this.bombs.values()]) this.scene.remove(g);
+    for (const g of [...this.planes.values(), ...this.bombs.values(), ...this.shells.values()]) this.scene.remove(g);
     for (const m of this.mines.values()) this.scene.remove(m.group);
     for (const r of [...this.rings, ...this.scorches]) this.scene.remove(r.mesh);
     this.pieces.clear();
     this.planes.clear();
     this.bombs.clear();
+    this.shells.clear();
+    for (const t of this.tanks.values()) this.scene.remove(t.group);
+    this.tanks.clear();
     this.mines.clear();
     this.dying = [];
     this.rings = [];
