@@ -4,6 +4,7 @@ import { MapId, mapAllowed, MAPS } from './sim/maps';
 import { Graphics, loadGraphics, PRESETS, saveGraphics } from './ui/settings';
 import { ABILITIES, ability, AbilityDef, AbilityId, DOMINATION, FIGHTER, FLAME, GRENADE, GUN, ModeId, MODES, PIECES, RIFLE, ROCKET, Side, SIZE, TANK, WeaponId, WEAPONS } from './sim/config';
 import { Bot, DIFFICULTIES, Difficulty } from './sim/bot';
+import { loadSkill, saveSkill, skillName } from './ui/skill';
 import { GameEvent, World } from './sim/world';
 import { play, sound, unlockSound } from './ui/sound';
 
@@ -382,7 +383,7 @@ addEventListener('click', (e) => (e.target as HTMLElement).closest('button')?.bl
 // ───────────── настройки и полный экран ─────────────
 
 const graphics = loadGraphics(TOUCH);
-const LEVEL_NAMES: Record<Difficulty, string> = { innocent: 'невинный', easy: 'лёгкий', normal: 'средний', hard: 'сложный', impossible: 'невозможный' };
+const LEVEL_NAMES: Record<Difficulty, string> = { innocent: 'невинный', easy: 'лёгкий', normal: 'средний', hard: 'сложный', impossible: 'невозможный', adaptive: 'подстраивающийся' };
 /** стояла ли партия на паузе до открытия настроек */
 let pausedBefore = false;
 const settingsOpen = () => $('settings').classList.contains('open');
@@ -394,6 +395,8 @@ function paintSettings() {
   const name = LEVEL_NAMES[graphics.level];
   $('level-name').textContent = name;
   $('level-value').textContent = name[0].toUpperCase() + name.slice(1);
+  $('level-skill').hidden = graphics.level !== 'adaptive';
+  $('level-skill').textContent = `Растёт, когда вы побеждаете. Сейчас он играет примерно как ${skillName(loadSkill())}.`;
   $<HTMLInputElement>('level').value = String(DIFFICULTIES.indexOf(graphics.level));
   const preset = Object.entries(PRESETS).find(([, p]) => p.resolution === graphics.resolution && p.shadows === graphics.shadows && p.effects === graphics.effects)?.[0];
   document.querySelectorAll<HTMLElement>('[data-setting]').forEach((row) => {
@@ -554,7 +557,7 @@ function start() {
   view.setDemo(false);
   view.resize();
   world = new World(Math.random, true, mode, map);
-  bot = new Bot(world, 1, graphics.level, TOUCH);
+  bot = new Bot(world, 1, graphics.level, TOUCH, loadSkill());
   view.reset();
   pending = null;
   radioOpen = false;
@@ -716,7 +719,11 @@ function onEvent(e: GameEvent) {
       if (e.side && e.id !== 'mine' && e.id !== 'control') banner(`Бот: ${a.name}!`);
       break;
     }
-    case 'over': finish(e.winner); break;
+    case 'over':
+      bot.matchEnded(e.winner);
+      if (bot.adaptive) saveSkill(bot.skill);
+      finish(e.winner);
+      break;
   }
 }
 
@@ -899,6 +906,7 @@ view.renderer.setAnimationLoop((now) => {
     acc += dt;
     for (; acc >= STEP; acc -= STEP) {
       bot.update(STEP);
+      if (bot.adaptive) saveSkill(bot.skill);
       world.update(STEP);
       for (const e of world.events.splice(0)) onEvent(e);
     }

@@ -2,7 +2,7 @@ import { MapId, mapAllowed, MAPS } from '../src/sim/maps';
 /** Тесты симуляции без браузера. */
 import assert from 'node:assert/strict';
 import { World } from '../src/sim/world';
-import { Bot, Difficulty } from '../src/sim/bot';
+import { Bot, Difficulty, MAX_SKILL, MIN_SKILL, START_SKILL } from '../src/sim/bot';
 import { ability, DOMINATION, FIGHTER, TENT, KING_HIT, POINTS, RAM, WEAPONS, PIECES, SIZE } from '../src/sim/config';
 import { idx, movesOf } from '../src/sim/moves';
 import { distField } from '../src/sim/path';
@@ -384,6 +384,26 @@ for (const id of ['fighter', 'bomb', 'carpet'] as const) { // авиация
     w.events.length = 0;
   }
   assert.ok(seen.has('dive') && seen.has('egress') && low < FIGHTER.height - 1, 'пике и уход');
+}
+
+{ // подстраивающийся бот: крепчает, когда проигрывает, и слабеет, когда давит
+  const play = (botAhead: boolean) => {
+    const w = empty(); const kingsNow = kings(w);
+    kingsNow[botAhead ? 0 : 1].hp *= 0.3;
+    for (let c = 8; c < 16; c++) put(w, 'r', botAhead ? 1 : 0, c, botAhead ? 30 : 1);
+    const bot = new Bot(w, 1, 'adaptive');
+    for (let t = 0; t < 90; t++) { w.time += 1; bot.update(0.001); }
+    return bot;
+  };
+  const weak = play(false), strong = play(true);
+  assert.ok(weak.skill > START_SKILL + 1, 'игрок впереди — бот усиливается');
+  assert.ok(strong.skill < START_SKILL && strong.skill >= MIN_SKILL, 'бот впереди — чуть слабеет');
+  const before = weak.skill;
+  weak.matchEnded(0);
+  assert.ok(weak.skill === Math.min(MAX_SKILL, before + 0.5), 'за победу игрока бот растёт');
+  const fixed = new Bot(empty(), 1, 'normal');
+  fixed.matchEnded(0);
+  assert.equal(fixed.skill, 2, 'обычные уровни не меняются');
 }
 
 // карты: все клетки связаны, армии не в камнях, а боты доигрывают партии на 8×8

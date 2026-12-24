@@ -5,25 +5,36 @@ import { distField } from './path';
 import { pathRisk } from './auto';
 import type { Piece, World } from './world';
 
-/** по возрастанию — в этом порядке стоят на ползунке */
-export const DIFFICULTIES = ['innocent', 'easy', 'normal', 'hard', 'impossible'] as const;
+/** по возрастанию — в этом порядке стоят на ползунке; «подстраивающаяся» — последней */
+export const DIFFICULTIES = ['innocent', 'easy', 'normal', 'hard', 'impossible', 'adaptive'] as const;
 export type Difficulty = (typeof DIFFICULTIES)[number];
 /** think — пауза между приказами, step — между ходами, fire — доля времени под огнём, income — множитель очков */
-const LEVEL = {
-  innocent: { think: 8, step: 4, aimError: 6, save: 0, fire: 0.15, income: 0.25 },
-  easy: { think: 2.4, step: 1.5, aimError: 2.2, save: 0.5, fire: 1, income: 1 },
-  normal: { think: 1.2, step: 0.9, aimError: 1.1, save: 0.8, fire: 1, income: 1 },
-  hard: { think: 0.6, step: 0.55, aimError: 0.4, save: 1, fire: 1, income: 1 },
-  impossible: { think: 0.25, step: 0.35, aimError: 0, save: 1, fire: 1, income: 2.5 },
-};
-/** на телефоне игрок управляется медленнее — бот тоже сбавляет */
-const PHONE: typeof LEVEL = {
-  innocent: { think: 12, step: 5, aimError: 7, save: 0, fire: 0.1, income: 0.15 },
-  easy: { think: 6, step: 3, aimError: 4.5, save: 0.2, fire: 0.3, income: 0.4 },
-  normal: { think: 3, step: 1.9, aimError: 2.8, save: 0.45, fire: 0.55, income: 0.65 },
-  hard: { think: 1.4, step: 1.1, aimError: 1.4, save: 0.75, fire: 0.85, income: 0.85 },
-  impossible: { think: 0.3, step: 0.4, aimError: 0.1, save: 1, fire: 1, income: 2.2 },
-};
+interface Level { think: number; step: number; aimError: number; save: number; fire: number; income: number }
+const LEVEL: Level[] = [
+  { think: 8, step: 4, aimError: 6, save: 0, fire: 0.15, income: 0.25 },
+  { think: 1.6, step: 1, aimError: 1.6, save: 0.7, fire: 1, income: 1 },
+  { think: 0.7, step: 0.6, aimError: 0.6, save: 0.95, fire: 1, income: 1.35 },
+  { think: 0.4, step: 0.42, aimError: 0.2, save: 1, fire: 1, income: 1.9 },
+  { think: 0.2, step: 0.3, aimError: 0, save: 1, fire: 1, income: 3 },
+];
+/** на телефоне игрок управляется медленнее — бот тоже чуть сбавляет */
+const PHONE: Level[] = [
+  { think: 12, step: 5, aimError: 7, save: 0, fire: 0.1, income: 0.15 },
+  { think: 3, step: 1.6, aimError: 2.8, save: 0.5, fire: 0.7, income: 0.8 },
+  { think: 1.4, step: 1, aimError: 1.4, save: 0.8, fire: 0.9, income: 1.15 },
+  { think: 0.7, step: 0.6, aimError: 0.5, save: 1, fire: 1, income: 1.6 },
+  { think: 0.25, step: 0.35, aimError: 0, save: 1, fire: 1, income: 2.8 },
+];
+
+/** мастерство «подстраивающегося» бота: дробный номер уровня от START_SKILL до MAX_SKILL */
+export const START_SKILL = 1.5, MIN_SKILL = 0.7, MAX_SKILL = 4;
+export const clampSkill = (v: number) => (Number.isFinite(v) ? Math.max(MIN_SKILL, Math.min(MAX_SKILL, v)) : START_SKILL);
+
+function between(table: Level[], skill: number): Level {
+  const i = Math.min(table.length - 2, Math.floor(skill)), f = skill - i, a = table[i], b = table[i + 1];
+  const mix = (k: keyof Level) => a[k] + (b[k] - a[k]) * f;
+  return { think: mix('think'), step: mix('step'), aimError: mix('aimError'), save: mix('save'), fire: mix('fire'), income: mix('income') };
+}
 
 export class Bot {
   private timer = 3;
@@ -32,17 +43,67 @@ export class Bot {
   private droneAim: { c: number; r: number } | null = null;
   private droneThink = 0;
   private weaponWish: WeaponId = 'rifle';
-  private cfg: (typeof LEVEL)['easy'];
-  constructor(private world: World, public side: Side = 1, level: Difficulty = 'normal', phone = false) {
-    this.cfg = (phone ? PHONE : LEVEL)[level];
-    world.income[side] = this.cfg.income;
+  private cfg!: Level;
+  private table: Level[];
+  readonly adaptive: boolean;
+  /** когда в следующий раз сравнить силы */
+  private reviewAt = 20;
+  skill = START_SKILL;
+  constructor(private world: World, public side: Side = 1, level: Difficulty = 'normal', phone = false, skill = START_SKILL) {
+    this.table = phone ? PHONE : LEVEL;
+    this.adaptive = level === 'adaptive';
+    this.setSkill(this.adaptive ? skill : DIFFICULTIES.indexOf(level));
     this.wish = this.nextWish();
+  }
+
+  private setSkill(v: number) {
+    this.skill = this.adaptive ? clampSkill(v) : v;
+    this.cfg = between(this.table, this.skill);
+    this.world.income[this.side] = this.cfg.income;
+  }
+
+  /** насколько противник сейчас впереди: по здоровью королей, фигурам и технике */
+  lead() {
+    const w = this.world;
+    const power = (side: Side) => {
+      const king = w.king(side);
+      const army = w.army(side).reduce((s, p) => s + (p.type === 'k' ? 0 : PIECES[p.type].value), 0);
+      const gear = w.tanks.filter((t) => t.side === side).length * 60 + w.tents.filter((t) => t.side === side).length * 30
+        + w.planes.filter((p) => p.side === side && p.kind === 'fighter').length * 40;
+      return { king: king ? king.hp / king.maxHp : 0, army: army + gear };
+    };
+    const me = power(this.side), foe = power(this.side === 0 ? 1 : 0);
+    return (foe.king - me.king) * 1.5 + (foe.army - me.army) / Math.max(1, foe.army + me.army);
+  }
+
+  /** раз в несколько секунд: противник ведёт — играем сильнее, отстаёт — чуть слабее */
+  private review() {
+    if (this.world.time < this.reviewAt) return;
+    this.reviewAt = this.world.time + 10;
+    const lead = this.lead();
+    if (lead > 0.05) this.setSkill(this.skill + 0.1 + Math.min(0.25, lead * 0.5));
+    else if (lead < -0.25) this.setSkill(this.skill - 0.08);
+  }
+
+  /** итог партии: победили бота — в следующий раз он заметно сильнее */
+  matchEnded(winner: number | null) {
+    if (!this.adaptive || winner === null || winner === undefined) return;
+    if (winner === this.side) this.setSkill(this.skill - 0.25);
+    else if (winner === (this.side === 0 ? 1 : 0)) this.setSkill(this.skill + 0.5);
   }
 
   private nextWish(): AbilityId {
     let pool: AbilityId[] = ['control', 'control', 'control', 'mine', 'mine', 'bomb', 'bomb', 'fighter', 'carpet', 'reserve', 'tank', 'tank', 'drone', 'drone', 'tent', 'tent', 'aa'];
     // в небе враг — зенитка нужнее
     if (this.world.planes.some((p) => p.side !== this.side)) pool.push('aa', 'aa', 'aa');
+    const w = this.world;
+    // толковый бот смотрит на поле: есть кого вернуть или танк у ворот — берёт нужное
+    if (this.cfg.save >= 0.5) {
+      if (w.fallen[this.side].some((f) => f.type === 'q' || f.type === 'r')) pool.push('reserve', 'reserve');
+      if (w.tanks.some((t) => t.side !== this.side)) pool.push('tank', 'bomb', 'drone');
+      if (w.tents.filter((t) => t.side !== this.side).length > 1) pool.push('fighter', 'carpet');
+      pool.push('tank', 'fighter');
+    }
     // самые разрушительные удары слабый бот не заказывает
     if (this.cfg.income < 0.5) pool = pool.filter((id) => id !== 'carpet' && id !== 'fighter');
     return pool[Math.floor(this.world.random() * pool.length)];
@@ -51,6 +112,7 @@ export class Bot {
   update(dt: number) {
     const w = this.world;
     if (w.over) return;
+    if (this.adaptive) this.review();
     this.timer -= dt;
     this.stepTimer -= dt;
     this.drive();

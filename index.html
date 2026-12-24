@@ -104,7 +104,8 @@
         <div class="tabs" role="tablist"><button class="active" data-tab="game">♞ Игра</button><button data-tab="graphics">✨ Графика</button><button data-tab="view">👁️ Вид</button></div>
         <div class="panes">
           <div class="pane active" data-pane="game">
-            <div class="setting"><label for="level">Сложность бота: <b id="level-value"></b></label><input type="range" id="level" min="0" max="4" step="1"><div class="range-ends"><span>Невинный</span><span>Невозможный</span></div></div>
+            <div class="setting"><label for="level">Сложность бота: <b id="level-value"></b></label><input type="range" id="level" min="0" max="5" step="1"><div class="range-ends"><span>Невинный</span><span>Подстраивающийся</span></div></div>
+            <p class="level-note" id="level-skill" hidden></p>
             <p class="level-note" id="level-later" hidden>Новая сложность начнёт действовать со следующей партии.</p>
           </div>
           <div class="pane" data-pane="graphics">
