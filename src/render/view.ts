@@ -1,7 +1,7 @@
 /** Рисует World: каждый кадр синхронизирует сцену с симуляцией и проигрывает эффекты событий. */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { BOMB, CARPET, DOMINATION, DRONE, FIGHTER, FLAME, GRENADE, PAWN_ROW, Side, SIZE, TANK, TENT } from '../sim/config';
+import { BOMB, CARPET, DRONE, FIGHTER, FLAME, GRENADE, PAWN_ROW, Side, SIZE, TANK, TENT } from '../sim/config';
 import type { Move } from '../sim/moves';
 import { GameEvent, Piece, World } from '../sim/world';
 import { bombModel, crateModel, droneModel, grenadeModel, rockModel, tentModel, mineModel, pieceModel, planeModel, SIDE_COLOR, tankModel, weaponModel } from './models';
@@ -88,6 +88,8 @@ export class View {
       this.buildBoard();
     }
   }
+
+  private smallBlast = (r: number) => r;
 
   private liftView() {
     const { clientWidth: w, clientHeight: h } = this.renderer.domElement;
@@ -272,16 +274,24 @@ export class View {
     if (this.zoneSource !== world.zones) {
       this.zoneSource = world.zones;
       for (const z of this.zoneViews) this.scene.remove(z.fill, z.edge, z.flag, z.pole);
-      const side = DOMINATION.half * 2 + 1;
       this.zoneViews = world.zones.map((z) => {
-        const fill = new THREE.Mesh(new THREE.PlaneGeometry(side, side).rotateX(-Math.PI / 2), flat('#ffffff', 0.2));
-        const edge = new THREE.Mesh(new THREE.RingGeometry(side * 0.68, side * 0.72, 4, 1, Math.PI / 4).rotateX(-Math.PI / 2), flat('#ffffff', 0.9));
+        // область накрывает ровно те клетки, что считает симуляция
+        const cells = (at: number) => Math.floor(at + z.half) - Math.ceil(at - z.half) + 1;
+        const w = cells(z.x), d = cells(z.y);
+        const fill = new THREE.Mesh(new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2), flat('#ffffff', 0.2));
+        const edge = new THREE.Mesh(new THREE.RingGeometry(0.68, 0.72, 4, 1, Math.PI / 4).rotateX(-Math.PI / 2).scale(w, 1, d), flat('#ffffff', 0.9));
         const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 5, 8), new THREE.MeshStandardMaterial({ color: '#ddd' }));
         const flag = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.1, 0.06), new THREE.MeshBasicMaterial({ color: '#ffffff' }));
         fill.position.set(wx(z.x), 0.012, wz(z.y));
         edge.position.set(wx(z.x), 0.02, wz(z.y));
         pole.position.set(wx(z.x), 2.5, wz(z.y));
         flag.position.set(wx(z.x) + 0.95, 4.4, wz(z.y));
+        if (SIZE < 16) {
+          pole.scale.set(0.5, 0.35, 0.5);
+          pole.position.y *= 0.35;
+          flag.scale.setScalar(0.35);
+          flag.position.x = wx(z.x) + 0.33;
+        }
         this.scene.add(fill, edge, pole, flag);
         return { fill, edge, flag, pole };
       });
@@ -295,7 +305,7 @@ export class View {
       fill.color.set(z.progress ? SIDE_COLOR[z.progress > 0 ? 0 : 1] : '#ffffff');
       fill.opacity = 0.12 + Math.abs(z.progress) * 0.28;
       // флаг поднимается по мере захвата
-      view.flag.position.y = 1 + Math.abs(z.progress) * 3.4;
+      view.flag.position.y = (1 + Math.abs(z.progress) * 3.4) * (SIZE < 16 ? 0.35 : 1);
       view.flag.rotation.y = Math.sin(this.time * 3 + i) * 0.2;
     });
   }
@@ -313,6 +323,11 @@ export class View {
       const near = wz(PAWN_ROW) - 9;
       this.controls.target.set(0, 0, near);
       this.camera.position.set(0, 40, near + 27);
+    }
+    if (SIZE < 16) {
+      const k = Math.max(1, 0.75 / this.camera.aspect);
+      this.controls.target.set(0, 0, 0);
+      this.camera.position.set(0, 11.5 * k, 9 * k);
     }
     this.controls.maxDistance = SIZE > 32 ? 170 : 90;
     this.controls.update();
@@ -333,7 +348,7 @@ export class View {
 
   private orbit() {
     const angle = Math.sin(performance.now() / 9000) * 0.35;
-    const k = Math.max(1.2, 1.3 / this.camera.aspect) * (SIZE / 32);
+    const k = Math.max(1.2, 1.3 / this.camera.aspect) * (SIZE < 16 ? 0.34 : SIZE / 32);
     this.camera.position.set(Math.sin(angle) * 30 * k, 33 * k, Math.cos(angle) * 30 * k);
     this.camera.lookAt(0, 0, 1);
   }
@@ -529,7 +544,7 @@ export class View {
       let dv = this.drones.get(d.id);
       if (!dv) {
         // круг под дроном показывает зону взрыва
-        const area = new THREE.Mesh(new THREE.RingGeometry(DRONE.radius - 0.12, DRONE.radius, 48).rotateX(-Math.PI / 2), flat(SIDE_COLOR[d.side], 0.55));
+        const area = new THREE.Mesh(new THREE.RingGeometry(world.blast(DRONE.radius) - 0.12, world.blast(DRONE.radius), 48).rotateX(-Math.PI / 2), flat(SIDE_COLOR[d.side], 0.55));
         this.drones.set(d.id, (dv = { ...droneModel(d.side), area }));
         this.scene.add(dv.group, dv.area);
       }
@@ -734,7 +749,7 @@ export class View {
       this.cursor.clear();
       const color = cur.ok ? (cur.kind === 'cell' ? '#ffffff' : '#ff8a1f') : '#ff2a2a';
       const shape = cur.kind === 'bomb'
-        ? new THREE.CircleGeometry(BOMB.radius, 48)
+        ? new THREE.CircleGeometry(SIZE < 16 ? this.smallBlast(BOMB.radius) : BOMB.radius, 48)
         : cur.kind === 'grenade' ? new THREE.CircleGeometry(GRENADE.radius, 32)
         : cur.kind === 'carpet' ? new THREE.PlaneGeometry(CARPET.radius * 2 + 1, CARPET.length + 2) : new THREE.PlaneGeometry(1, 1);
       this.cursor.add(new THREE.Mesh(shape.rotateX(-Math.PI / 2), flat(color, cur.kind === 'cell' ? 0.45 : 0.25)));
@@ -913,6 +928,7 @@ export class View {
   update(world: World, overlay: Overlay, dt: number) {
     this.time += dt;
     this.syncRocks(world);
+    this.smallBlast = (r) => world.blast(r);
     this.syncBoard(world);
     this.syncHints(world);
     this.syncZones(world);

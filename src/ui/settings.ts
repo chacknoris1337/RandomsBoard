@@ -1,10 +1,12 @@
-/** Настройки графики: живут в localStorage, применяются сразу. */
+/** Настройки игры и графики: живут в localStorage, применяются сразу. */
 export interface Graphics {
   resolution: 'low' | 'mid' | 'high';
   shadows: 'off' | 'soft' | 'sharp';
   effects: 'low' | 'mid' | 'high';
   shake: 'on' | 'off';
   board: 'auto' | 'wood' | 'gray';
+  /** сложность бота */
+  level: 'easy' | 'normal' | 'hard';
 }
 
 export const PRESETS = {
@@ -17,7 +19,7 @@ const KEY = 'chess-front-graphics';
 
 /** на сенсорных устройствах по умолчанию среднее качество */
 export function loadGraphics(touch: boolean): Graphics {
-  const base: Graphics = { ...PRESETS[touch ? 'mid' : 'high'], shake: 'on', board: 'auto' };
+  const base: Graphics = { ...PRESETS[touch ? 'mid' : 'high'], shake: 'on', board: 'auto', level: touch ? 'easy' : 'normal' };
   try {
     return { ...base, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') };
   } catch {

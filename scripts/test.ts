@@ -1,3 +1,4 @@
+import { MapId, mapAllowed, MAPS } from '../src/sim/maps';
 /** Тесты симуляции без браузера. */
 import assert from 'node:assert/strict';
 import { World } from '../src/sim/world';
@@ -301,6 +302,40 @@ for (const id of ['fighter', 'bomb', 'carpet'] as const) { // авиация
   assert.equal(w.tents.length, 0, 'палатка сворачивается');
   w.damage(s, 999);
   assert.ok(!w.fallen[0].some((f) => f.type === 's'), 'солдаты не возрождаются');
+}
+
+// карты: все клетки связаны, армии не в камнях, а боты доигрывают партии на 8×8
+for (const mode of ['classic', 'sapper', 'domination', 'total'] as const) {
+  for (const id of Object.keys(MAPS) as MapId[]) {
+    seed = 5;
+    const w = new World(rng, true, mode, id);
+    assert.equal(SIZE, mapAllowed(id, mode) && MAPS[id].size ? 8 : mode === 'total' ? 64 : 32, `${mode}/${id}: размер`);
+    const rocks = w.grid.rocks;
+    const start = rocks.findIndex((v) => !v);
+    const field = distField(rocks, [{ c: start % SIZE, r: Math.floor(start / SIZE) }]);
+    assert.ok(field.every((d, i) => rocks[i] || d < 1e4), `${mode}/${id}: есть отрезанные клетки`);
+    assert.ok(w.pieces.every((p) => !rocks[p.r * SIZE + p.c]), `${mode}/${id}: фигура в камне`);
+    assert.equal(w.pieces.length, mode === 'total' ? 96 : 32, `${mode}/${id}: фигуры`);
+    if (MAPS[id].rocks) assert.ok(rocks.every((v, i) => v === rocks[rocks.length - 1 - i]), `${mode}/${id}: несимметрично`);
+  }
+}
+for (const mode of ['classic', 'sapper', 'domination'] as const) {
+  const times: number[] = [];
+  for (let game = 0; game < 4; game++) {
+    seed = game * 331 + 7;
+    const w = new World(rng, true, mode, 'chess');
+    const bots = [new Bot(w, 0), new Bot(w, 1)];
+    while (!w.over && w.time < 900) {
+      for (const b of bots) b.update(1 / 30);
+      w.update(1 / 30);
+      w.events.length = 0;
+      const alive = w.pieces.filter((p) => p.alive);
+      assert.ok(alive.every((p) => w.at(p.c, p.r) === p), '8×8: сетка разошлась с фигурами');
+    }
+    assert.ok(w.over, `8×8 ${mode}: партия не закончилась`);
+    times.push(Math.round(w.time));
+  }
+  console.log('8×8', mode.padEnd(10), times.join('с '));
 }
 
 // бот против бота

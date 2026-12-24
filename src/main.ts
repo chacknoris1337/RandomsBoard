@@ -1,5 +1,6 @@
 import './style.css';
 import { Overlay, TOUCH, View } from './render/view';
+import { MapId, mapAllowed, MAPS } from './sim/maps';
 import { Graphics, loadGraphics, PRESETS, saveGraphics } from './ui/settings';
 import { ABILITIES, ability, AbilityDef, AbilityId, DOMINATION, FLAME, GRENADE, GUN, ModeId, MODES, PIECES, RIFLE, Side, SIZE, WeaponId, WEAPONS } from './sim/config';
 import { Bot, Difficulty } from './sim/bot';
@@ -12,7 +13,7 @@ const canvas = view.renderer.domElement;
 
 let world = new World();
 let bot = new Bot(world);
-let level: Difficulty = 'normal';
+let map: MapId = 'random';
 let mode: ModeId = 'classic';
 let running = false;
 let paused = false;
@@ -309,6 +310,7 @@ canvas.addEventListener('pointermove', (e) => (pointer = { x: e.clientX, y: e.cl
 addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey) return;
   if (settingsOpen()) return void (e.code === 'Escape' && toggleSettings());
+  if ($('maps').classList.contains('open')) return void (e.code === 'Escape' && closeMaps());
   if (view.demo) return;
   keys.add(e.code);
   if (!e.repeat) {
@@ -356,12 +358,14 @@ addEventListener('click', (e) => (e.target as HTMLElement).closest('button')?.bl
 // ───────────── настройки и полный экран ─────────────
 
 const graphics = loadGraphics(TOUCH);
+const LEVEL_NAMES = { easy: 'лёгкий', normal: 'средний', hard: 'сложный' };
 /** стояла ли партия на паузе до открытия настроек */
 let pausedBefore = false;
 const settingsOpen = () => $('settings').classList.contains('open');
 
 function paintSettings() {
   view.setGraphics(graphics);
+  $('level-name').textContent = LEVEL_NAMES[graphics.level];
   const preset = Object.entries(PRESETS).find(([, p]) => p.resolution === graphics.resolution && p.shadows === graphics.shadows && p.effects === graphics.effects)?.[0];
   document.querySelectorAll<HTMLElement>('[data-setting]').forEach((row) => {
     const key = row.dataset.setting!;
@@ -372,6 +376,7 @@ function paintSettings() {
 
 document.querySelectorAll<HTMLButtonElement>('[data-setting] button').forEach((b) => (b.onclick = () => {
   const key = b.parentElement!.dataset.setting!, value = b.dataset.value!;
+  if (key === 'level' && running && value !== graphics.level) $('level-later').hidden = false;
   Object.assign(graphics, key === 'preset' ? PRESETS[value as keyof typeof PRESETS] : { [key]: value });
   saveGraphics(graphics);
   paintSettings();
@@ -386,6 +391,7 @@ function toggleSettings() {
     keys.clear();
     firing = { mouse: false, key: false };
     paintFullscreen();
+    $('level-later').hidden = true;
   } else paused = pausedBefore;
 }
 $('settings-open').onclick = toggleSettings;
@@ -464,14 +470,14 @@ function showMenu() {
   newDemo();
 }
 
-function start(chosen: Difficulty) {
+function start() {
   unlockSound();
-  level = chosen;
+  $('maps').classList.remove('open');
   document.body.classList.remove('menu');
   view.setDemo(false);
   view.resize();
-  world = new World(Math.random, true, mode);
-  bot = new Bot(world, 1, level, TOUCH);
+  world = new World(Math.random, true, mode, map);
+  bot = new Bot(world, 1, graphics.level, TOUCH);
   view.reset();
   pending = null;
   radioOpen = false;
@@ -491,13 +497,80 @@ function start(chosen: Difficulty) {
 document.querySelectorAll<HTMLButtonElement>('[data-go]').forEach((b) => (b.onclick = () => page(b.dataset.go!)));
 document.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((b) => (b.onclick = () => {
   mode = b.dataset.mode as ModeId;
-  page('play');
+  map = 'random';
   // справа сразу показываем выбранный режим
-  view.resize();
   newDemo();
   $('demo-tag').textContent = `⏩ ×4 · ${MODES[mode].name.toLowerCase()}`;
+  openMaps();
 }));
-document.querySelectorAll<HTMLButtonElement>('[data-level]').forEach((b) => (b.onclick = () => start(b.dataset.level as Difficulty)));
+
+// ───────────── выбор карты ─────────────
+
+/** миниатюра карты: клетки и камни, как они встанут в выбранном режиме */
+function mapPreview(id: MapId) {
+  const def = MAPS[id], rules = MODES[mode], size = def.size ?? rules.size, px = 192 / size;
+  const el = document.createElement('canvas');
+  el.width = el.height = 192;
+  const c = el.getContext('2d')!;
+  const gray = mode === 'sapper' || mode === 'domination';
+  for (let r = 0; r < size; r++)
+    for (let col = 0; col < size; col++) {
+      c.fillStyle = (r + col) % 2 ? (gray ? '#b4b8bd' : '#d9c8a0') : gray ? '#8b9097' : '#87603f';
+      c.fillRect(col * px, r * px, px + 0.5, px + 0.5);
+    }
+  if (!def.rocks) {
+    c.fillStyle = '#000a';
+    c.fillRect(0, 0, 192, 192);
+    c.fillStyle = '#ffd24a';
+    c.font = 'bold 110px system-ui, sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText('?', 96, 102);
+    return el;
+  }
+  c.fillStyle = '#3d3c42';
+  for (const [col, r] of def.rocks(size, rules.pawnRow)) {
+    c.fillRect(col * px, (size - 1 - r) * px, px + 0.5, px + 0.5);
+    c.fillRect((size - 1 - col) * px, r * px, px + 0.5, px + 0.5);
+  }
+  // где стоят армии
+  const start = (size - 8) / 2;
+  for (const shift of rules.regiments > 1 ? [-16, 0, 16] : [0])
+    for (const side of [0, 1]) {
+      c.fillStyle = side ? '#ff5340' : '#3fa9ff';
+      const top = side ? rules.pawnRow - 1 : size - 1 - rules.pawnRow;
+      // на маленькой доске видно отдельные фигуры, на большой — только строй
+      if (size > 8) c.fillRect((start + shift) * px, top * px, 8 * px, 2 * px);
+      else for (let i = 0; i < 16; i++) {
+        c.beginPath();
+        c.arc((i % 8 + 0.5) * px, (top + Math.floor(i / 8) + 0.5) * px, px * 0.33, 0, Math.PI * 2);
+        c.fill();
+      }
+    }
+  return el;
+}
+
+function openMaps() {
+  $('maps-mode').textContent = `Режим: ${MODES[mode].name} · бот: ${LEVEL_NAMES[graphics.level]}`;
+  $('map-list').replaceChildren(...(Object.keys(MAPS) as MapId[]).map((id) => {
+    const b = document.createElement('button'), allowed = mapAllowed(id, mode);
+    b.className = `map${id === 'random' ? ' default' : ''}`;
+    b.dataset.map = id;
+    b.disabled = !allowed;
+    const name = document.createElement('b'), desc = document.createElement('small');
+    name.textContent = MAPS[id].name;
+    desc.textContent = !allowed ? 'три полка сюда не помещаются' : id === 'random' ? `по умолчанию · ${mode === 'sapper' ? 'без камней' : MAPS[id].desc}` : MAPS[id].desc;
+    b.append(mapPreview(id), name, desc);
+    b.onclick = () => { map = id; start(); };
+    return b;
+  }));
+  $('maps').classList.add('open');
+  $('map-list').querySelector<HTMLButtonElement>('.default')!.focus();
+}
+const closeMaps = () => $('maps').classList.remove('open');
+$('maps-close').onclick = closeMaps;
+$('maps').onclick = (e) => { if (e.target === $('maps')) closeMaps(); };
+
 function toggleSound() {
   sound.muted = !sound.muted;
   $('mute').textContent = sound.muted ? '🔇' : '🔊';
@@ -506,7 +579,7 @@ function toggleSound() {
 $('mute').onclick = toggleSound;
 $('home-sound').onclick = toggleSound;
 $('menu').onclick = showMenu;
-$('restart').onclick = () => start(level);
+$('restart').onclick = start;
 
 function finish(winner: Side | null) {
   const title = winner === 0 ? '🎉 Победа!' : winner === 1 ? '🤖 Бот победил' : '🤝 Ничья';
@@ -519,7 +592,7 @@ function finish(winner: Side | null) {
     if (world !== session || !running) return;
     running = false;
     modal(`<h2>${title}</h2><p>${why} Партия длилась ${clock(world.time)}.</p><div class="row"><button class="primary" id="again">Ещё раз</button><button id="tomenu">В меню</button></div>`);
-    $('again').onclick = () => start(level);
+    $('again').onclick = start;
     $('tomenu').onclick = showMenu;
   }, 1400);
 }

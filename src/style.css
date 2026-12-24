@@ -152,6 +152,28 @@ body:not(.touch) #touch, body.menu #touch { display: none; }
 @media (max-height: 500px) {
   #settings .card { max-width: 720px; display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; padding: 10px 14px; }
   #settings h2, #fullscreen-note { grid-column: 1 / -1; font-size: 16px; }
+  #level-later { grid-column: 1 / -1; }
   #fullscreen-note { font-size: 11px; }
   .seg button, #fullscreen, #settings-close { min-height: 32px; }
+}
+
+/* выбор карты — окно посередине экрана */
+#maps { position: fixed; inset: 0; z-index: 9; display: none; overflow-y: auto; padding: 12px; background: #0b0e14c0; }
+#maps.open { display: flex; }
+#maps .card { margin: auto; width: 100%; max-width: 760px; display: flex; flex-direction: column; gap: 10px; padding: 18px; border-radius: 14px; background: #1a202c; border: 1px solid #ffffff22; animation: pop .18s ease-out; }
+@keyframes pop { from { transform: scale(.92); opacity: 0; } }
+#maps h2 { font-size: 22px; }
+#map-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.map { display: flex; flex-direction: column; gap: 4px; align-items: center; text-align: center; padding: 8px; line-height: 1.25; }
+.map canvas { width: 100%; max-width: 150px; aspect-ratio: 1; border-radius: 6px; }
+.map small { font-size: 11px; color: #9aa5b8; }
+.map.default { border-color: #ffd24a; }
+.map:disabled { opacity: .4; cursor: default; }
+.level-note { font-size: 12px; color: #9aa5b8; }
+@media (max-width: 480px) { #map-list { grid-template-columns: 1fr 1fr; } }
+@media (max-height: 500px) {
+  #maps .card { padding: 10px; gap: 6px; }
+  #map-list { grid-template-columns: repeat(4, 1fr); }
+  .map canvas { max-width: 80px; }
+  .map small { display: none; }
 }

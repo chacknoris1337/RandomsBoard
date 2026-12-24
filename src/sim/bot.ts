@@ -93,14 +93,14 @@ export class Bot {
     if (id === 'drone') return w.callDrone(side);
     if (id === 'tent') {
       for (let i = 0; i < 20; i++) {
-        const row = PAWN_ROW + 3 + Math.floor(w.random() * Math.max(1, SIZE / 2 - PAWN_ROW - 5));
-        const c = Math.round(SIZE / 2 + (w.random() - 0.5) * 16);
+        const row = w.small ? PAWN_ROW + 1 + Math.floor(w.random() * 2) : PAWN_ROW + 3 + Math.floor(w.random() * Math.max(1, SIZE / 2 - PAWN_ROW - 5));
+        const c = w.small ? Math.floor(w.random() * SIZE) : Math.round(SIZE / 2 + (w.random() - 0.5) * 16);
         if (w.placeTent(side, c, side === 0 ? row : SIZE - 1 - row)) return true;
       }
       return false;
     }
     if (id === 'bomb' || id === 'carpet') {
-      const t = this.cluster(id === 'bomb' ? BOMB.radius : CARPET.length / 3);
+      const t = this.cluster(w.blast(id === 'bomb' ? BOMB.radius : CARPET.length / 3));
       return !!t && w.callBomber(side, id, t.c, t.r);
     }
     if (id === 'mine') {
@@ -132,7 +132,7 @@ export class Bot {
     if (!d) return void (this.droneAim = null);
     if ((this.droneThink -= dt) <= 0 || !this.droneAim) {
       this.droneThink = this.cfg.think / 2;
-      this.droneAim = this.cluster(DRONE.radius);
+      this.droneAim = this.cluster(w.blast(DRONE.radius));
     }
     const t = this.droneAim;
     if (!t) return;

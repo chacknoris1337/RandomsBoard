@@ -3,6 +3,7 @@ import {
   ability, AbilityId, BOMB, CARPET, CRATES, GRENADE, RIFLE, SOLDIER, TENT, WeaponId, WEAPONS, FIGHTER, FLAME, GUN, KING_HIT, MANUAL_COOLDOWN,
   KING_SHIELD, MINE, MOVE_TIME, DRONE, ROCKS, RESPAWN, REVIVE_SHIELD, TANK, PIECES, DOMINATION, MODES, ModeId, PAWN_ROW, SAPPER, setBoard, START_COL, PieceType, POINTS, Side, SIZE,
 } from './config';
+import { MapId, mapAllowed, MAPS } from './maps';
 import { attacked, forward, Grid, idx, inside, isRock, Move, movesOf, Unit } from './moves';
 import { distField, pawnField } from './path';
 import { chooseAutoMove } from './auto';
@@ -70,9 +71,11 @@ export type GameEvent =
   | { type: 'chip'; x: number; y: number }
   | { type: 'over'; winner: Side | null };
 
+/** на маленькой доске 8×8 большие взрывы слабее расходятся, а королям нужен запас */
+const SMALL = { blast: 0.55, kingHp: 2.6, crates: 2 };
 const BACK: PieceType[] = ['r', 'n', 'b', 'q', 'k', 'b', 'n', 'r'];
 /** область захвата: центр, владелец и прогресс (+1 — игрок, −1 — бот) */
-export interface Zone { x: number; y: number; owner: Side | null; progress: number }
+export interface Zone { x: number; y: number; half: number; owner: Side | null; progress: number }
 
 export class World {
   pieces: Piece[] = [];
@@ -111,15 +114,22 @@ export class World {
   private triggered: { mine: Mine; delay: number }[] = [];
 
   get rules() { return MODES[this.mode]; }
+  get small() { return SIZE < 16; }
+  /** радиус взрыва с учётом размера доски */
+  blast(radius: number) { return this.small && radius > 1.6 ? radius * SMALL.blast : radius; }
 
-  constructor(public random: () => number = Math.random, setup = true, public mode: ModeId = 'classic') {
+  constructor(public random: () => number = Math.random, setup = true, public mode: ModeId = 'classic', public map: MapId = 'random') {
     const rules = MODES[mode];
-    setBoard(rules.size, rules.pawnRow);
+    if (!mapAllowed(map, mode)) this.map = 'random';
+    setBoard(MAPS[this.map].size ?? rules.size, rules.pawnRow);
     this.grid = Object.assign(new Array<Piece | null>(SIZE * SIZE).fill(null), { rocks: new Uint8Array(SIZE * SIZE) });
     this.points = [POINTS.start * rules.points, POINTS.start * rules.points];
-    if (mode === 'domination') this.zones = [-10, 0, 10].map((dx) => ({ x: (SIZE - 1) / 2 + dx, y: (SIZE - 1) / 2, owner: null, progress: 0 }));
+    const spread = this.small ? 2.5 : 10, half = this.small ? 1.2 : DOMINATION.half;
+    if (mode === 'domination') this.zones = [-spread, 0, spread].map((dx) => ({ x: (SIZE - 1) / 2 + dx, y: (SIZE - 1) / 2, half, owner: null, progress: 0 }));
     if (!setup) return;
-    this.buildRocks();
+    const layout = MAPS[this.map].rocks;
+    if (layout) this.placeRocks(layout(SIZE, PAWN_ROW));
+    else this.buildRocks();
     if (mode === 'sapper') this.buildMinefield();
     // дополнительные полки (в тотальной войне) стоят по бокам и идут без короля
     for (let n = 0; n < rules.regiments; n++) {
@@ -132,7 +142,7 @@ export class World {
         this.add(type, 1, col + i, SIZE - PAWN_ROW);
       }
     }
-    for (let i = 0; i < CRATES.count * rules.regiments; i++) this.spawnCrate();
+    for (let i = 0; i < (this.small ? SMALL.crates : CRATES.count) * rules.regiments; i++) this.spawnCrate();
   }
 
   // ───────────── сапёр ─────────────
@@ -140,7 +150,7 @@ export class World {
   private buildMinefield() {
     const field = (this.minefield = new Uint8Array(SIZE * SIZE));
     this.open = new Uint8Array(SIZE * SIZE);
-    const from = PAWN_ROW + 3;
+    const from = PAWN_ROW + (this.small ? 1 : 3);
     for (let i = 0; i < SIZE * SIZE; i++) {
       const r = Math.floor(i / SIZE);
       if (r < from || r >= SIZE - from) this.open[i] = 1;
@@ -213,7 +223,7 @@ export class World {
 
   // ───────────── захват точек ─────────────
 
-  inZone(z: Zone, c: number, r: number) { return Math.abs(c - z.x) <= DOMINATION.half && Math.abs(r - z.y) <= DOMINATION.half; }
+  inZone(z: Zone, c: number, r: number) { return Math.abs(c - z.x) <= z.half && Math.abs(r - z.y) <= z.half; }
 
   private updateZones(dt: number) {
     for (const z of this.zones) {
@@ -265,7 +275,7 @@ export class World {
       id: this.nextId++, type, side, c, r, fromC: c, fromR: r, t: 1, alive: true, shield: 0, born: { type, c, r },
       hp: PIECES[type].hp, maxHp: PIECES[type].hp, wait: 1 + this.random() * PIECES[type].cooldown, rest: 0, shoot: 1 + this.random() * 2,
     };
-    if (type === 'k') p.hp = p.maxHp = p.hp * this.rules.kingHp;
+    if (type === 'k') p.hp = p.maxHp = p.hp * this.rules.kingHp * (this.small ? SMALL.kingHp : 1);
     this.pieces.push(p);
     this.grid[idx(c, r)] = p;
     return p;
@@ -293,6 +303,13 @@ export class World {
       if (field.every((d, i) => rocks[i] || d < 1e4)) return;
     }
     rocks.fill(0);
+  }
+
+  /** камни готовой карты: половина игрока и её отражение */
+  private placeRocks(cells: [number, number][]) {
+    for (const [c, r] of cells) this.grid.rocks[idx(c, r)] = this.grid.rocks[idx(SIZE - 1 - c, SIZE - 1 - r)] = 1;
+    for (const z of this.zones)
+      for (let i = 0; i < this.grid.rocks.length; i++) if (this.inZone(z, i % SIZE, Math.floor(i / SIZE))) this.grid.rocks[i] = 0;
   }
 
   /** нет ли камня на прямой между точками */
@@ -430,6 +447,7 @@ export class World {
 
   /** enemiesOf — если задан, свои не страдают (авиация); мины бьют всех */
   explode(x: number, y: number, radius: number, damage: number, by: Side, enemiesOnly: boolean, clears = true) {
+    radius = this.blast(radius);
     this.emit({ type: 'explosion', x, y, radius });
     if (clears && this.minefield)
       for (let c = Math.ceil(x - radius); c <= x + radius; c++)
@@ -536,7 +554,7 @@ export class World {
     if (!this.canUse(side, 'tank')) return false;
     this.pay(side, 'tank');
     // выезжает из тыла сбоку от своих
-    const x = this.random() < 0.5 ? START_COL - 3 : START_COL + 10;
+    const x = clamp(this.random() < 0.5 ? START_COL - 3 : START_COL + 10, 0, SIZE - 1);
     const heading = (Math.PI / 2) * forward(side);
     this.tanks.push({ id: this.nextId++, side, x, y: side === 0 ? PAWN_ROW - 0.5 : SIZE - 0.5 - PAWN_ROW, heading, turret: heading, hp: TANK.hp, left: TANK.life, reload: 1 });
     return true;
