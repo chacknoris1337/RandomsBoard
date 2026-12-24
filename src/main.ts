@@ -472,6 +472,23 @@ function page(name: string) {
   document.querySelectorAll<HTMLElement>('[data-page]').forEach((n) => n.classList.toggle('open', n.dataset.page === name));
 }
 
+/** подпись на демо; по тапу бой разворачивается на весь экран и обратно */
+function paintDemoTag() {
+  const watching = document.body.classList.contains('watch');
+  $('demo-tag').textContent = `⏩ ×4 · ${MODES[mode].name.toLowerCase()} · ${watching ? 'нажмите, чтобы вернуть меню' : 'нажмите, чтобы смотреть'}`;
+}
+function setWatching(on: boolean) {
+  document.body.classList.toggle('watch', on);
+  paintDemoTag();
+  view.resize();
+}
+$('stage').addEventListener('click', () => {
+  if (document.body.classList.contains('menu')) setWatching(!document.body.classList.contains('watch'));
+});
+addEventListener('keydown', (e) => {
+  if (e.code === 'Escape' && document.body.classList.contains('watch') && !$('settings').classList.contains('open')) setWatching(false);
+});
+
 function newDemo() {
   world = new World(Math.random, true, mode);
   demoBots = [new Bot(world, 0, 'hard'), new Bot(world, 1, 'hard')];
@@ -495,7 +512,7 @@ function showMenu() {
   document.body.classList.add('menu');
   view.dock = 0;
   page('main');
-  $('demo-tag').textContent = `⏩ ×4 · ${MODES[mode].name.toLowerCase()}`;
+  paintDemoTag();
   view.resize();
   view.setDemo(true);
   newDemo();
@@ -504,7 +521,7 @@ function showMenu() {
 function start() {
   unlockSound();
   $('maps').classList.remove('open');
-  document.body.classList.remove('menu');
+  document.body.classList.remove('menu', 'watch');
   view.setDemo(false);
   view.resize();
   world = new World(Math.random, true, mode, map);
@@ -531,7 +548,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((b) => (b.on
   map = 'random';
   // справа сразу показываем выбранный режим
   newDemo();
-  $('demo-tag').textContent = `⏩ ×4 · ${MODES[mode].name.toLowerCase()}`;
+  paintDemoTag();
   openMaps();
 }));
 

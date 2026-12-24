@@ -1,5 +1,6 @@
 /** Рисует World: каждый кадр синхронизирует сцену с симуляцией и проигрывает эффекты событий. */
 import * as THREE from 'three';
+import { Cinema } from './cinema';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { BOMB, CARPET, DRONE, FIGHTER, FLAME, GRENADE, PAWN_ROW, Side, SIZE, TANK, TENT } from '../sim/config';
 import type { Move } from '../sim/moves';
@@ -40,6 +41,8 @@ export class View {
   follow = true;
   /** витрина в главном меню: камера сама облетает доску */
   demo = false;
+  private cinema = new Cinema();
+  private cinemaTime = 0;
   private fx: Particles;
   private pieces = new Map<number, PieceView>();
   private dying: { group: THREE.Group; t: number }[] = [];
@@ -346,13 +349,6 @@ export class View {
   setDemo(on: boolean) {
     this.demo = on;
     this.controls.enabled = !on;
-  }
-
-  private orbit() {
-    const angle = Math.sin(performance.now() / 9000) * 0.35;
-    const k = Math.max(1.2, 1.3 / this.camera.aspect) * (SIZE < 16 ? 0.34 : SIZE / 32);
-    this.camera.position.set(Math.sin(angle) * 30 * k, 33 * k, Math.cos(angle) * 30 * k);
-    this.camera.lookAt(0, 0, 1);
   }
 
   /** при оружии левая кнопка стреляет, а не крутит камеру */
@@ -879,7 +875,7 @@ export class View {
         this.chunks(wx(e.tank.x), 0.8, wz(e.tank.y), 24, '#3c4438', 6);
         this.fires.push({ x: wx(e.tank.x), z: wz(e.tank.y), t: 6 });
         break;
-      case 'explosion': this.explosion(wx(e.x), wz(e.y), e.radius); break;
+      case 'explosion': this.cinema.boom(e.x, e.y); this.explosion(wx(e.x), wz(e.y), e.radius); break;
       case 'flame': {
         for (let i = 0; i < 3; i++) {
           const a = e.dir + rnd(FLAME.angle * 0.8), speed = 9 + rnd(3);
@@ -1010,8 +1006,12 @@ export class View {
     } else this.followed = null;
     // пока чем-то управляете, палец или мышь мимо кнопок не должны крутить камеру (для поворота — Q и E)
     this.controls.enableRotate = !(world.control[0] || world.drone(0));
-    if (this.demo) this.orbit();
-    else this.controls.update();
+    if (this.demo) {
+      // оператору нужно настоящее время, а не ускоренное время партии
+      const now = performance.now();
+      this.cinema.update(this.camera, world, Math.min(0.1, (now - this.cinemaTime) / 1000));
+      this.cinemaTime = now;
+    } else this.controls.update();
 
     this.shake *= Math.exp(-dt * 6);
     if (this.graphics?.shake === 'off') this.shake = 0;
@@ -1054,6 +1054,7 @@ export class View {
     this.fires = [];
     this.beforeDrone = null;
     this.fx.clear();
+    this.cinema.cut();
     this.resetCamera();
   }
 
