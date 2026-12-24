@@ -72,3 +72,7 @@ npm run build
 - `src/sim` — вся игра без графики (правила, способности, бот); числа баланса в `config.ts`
 - `src/render` — Three.js: модели, эффекты, камера
 - `src/main.ts` — интерфейс и управление
+
+## Приложение для Windows
+
+`npm run build && python3 desktop/build.py` (нужны `pip install ziglang pillow`) собирает `chess-front.html` — вся игра в одном файле — и `ChessFront-Setup.exe`. Установщик копирует игру в `%LOCALAPPDATA%\ChessFront`, создаёт ярлыки на рабочем столе и в меню «Пуск» и открывает игру в отдельном окне Edge или Chrome. Чтобы удалить, уберите ярлыки и эту папку.
