@@ -2,7 +2,7 @@ import './style.css';
 import { Overlay, TOUCH, View } from './render/view';
 import { MapId, mapAllowed, MAPS } from './sim/maps';
 import { Graphics, loadGraphics, PRESETS, saveGraphics } from './ui/settings';
-import { ABILITIES, ability, AbilityDef, AbilityId, DOMINATION, FLAME, GRENADE, GUN, ModeId, MODES, PIECES, RIFLE, Side, SIZE, WeaponId, WEAPONS } from './sim/config';
+import { ABILITIES, ability, AbilityDef, AbilityId, DOMINATION, FIGHTER, FLAME, GRENADE, GUN, ModeId, MODES, PIECES, RIFLE, Side, SIZE, TANK, WeaponId, WEAPONS } from './sim/config';
 import { Bot, Difficulty } from './sim/bot';
 import { GameEvent, World } from './sim/world';
 import { play, sound, unlockSound } from './ui/sound';
@@ -24,7 +24,14 @@ let firing = { mouse: false, key: false };
 const keys = new Set<string>();
 const log: string[] = [];
 
-const armed = () => !!world.control[0]?.weapon;
+/** есть из чего стрелять: оружие у фигуры или техника */
+const armed = () => !!(world.control[0]?.weapon || world.control[0]?.vehicle);
+const RIDE_NAMES = { tank: '🛡️ Танк', fighter: '✈️ Истребитель' };
+function takeRide(id: number) {
+  if (!world.takeControl(0, id)) return;
+  say(`Вы управляете: ${RIDE_NAMES[world.control[0]!.vehicle!]}`);
+  pending = null;
+}
 /** открыта ли рация */
 let radioOpen = false;
 /** короткий выстрел по тапу на сенсорном экране */
@@ -147,8 +154,10 @@ function tryMove(x: number, y: number) {
 function click(x: number, y: number, touch = false) {
   if (pending) {
     if (pending === 'control') {
+      const ride = view.vehicleAt(world, x, y);
+      if (ride !== undefined) return takeRide(ride);
       const p = ownPieceAt(x, y);
-      if (!p) return say('Кликните по своей фигуре');
+      if (!p) return say('Кликните по своей фигуре или технике');
       if (world.takeControl(0, p.id)) {
         say(`Вы управляете: ${PIECES[p.type].name.toLowerCase()}`);
         pending = null;
@@ -255,7 +264,7 @@ joystick('stick', () => {}, (v) => (stick = v), dropStick);
 const AIM_DEAD = 0.3;
 joystick('aim', () => {
   if (world.drone(0)) return void world.detonateDrone(0);
-  if (!armed()) say('Сначала «Самоуправление» → своя фигура → оружие');
+  if (!armed()) say('Сначала «Самоуправление» → фигура с оружием, танк или самолёт');
   else aimStick = { x: 0, y: 0 };
 }, (v) => { if (aimStick) aimStick = v; }, (v) => {
   // граната летит, когда отпустили; короткое нажатие — выстрел по ближайшему
@@ -270,12 +279,13 @@ addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') touchUI 
 
 /** прицел по направлению джойстика; у гранаты от отклонения зависит дальность */
 function aimAlong(v: { x: number; y: number }) {
-  const ctl = world.control[0], p = world.controlled(0);
+  const ctl = world.control[0], ride = world.vehicle(0), piece = world.controlled(0);
+  const p = ride ? { c: ride.x, r: ride.y } : piece;
   if (!ctl || !p) return;
   const dir = view.screenToBoard(v.x, -v.y), len = Math.hypot(dir.x, dir.y), pull = Math.hypot(v.x, v.y);
   if (!len) return;
   const reach = ctl.weapon === 'grenade' ? GRENADE.range * Math.min(1, (pull - AIM_DEAD) / (1 - AIM_DEAD) + 0.2)
-    : ctl.weapon === 'flame' ? FLAME.range : ctl.weapon === 'gun' ? GUN.range : RIFLE.range;
+    : ctl.weapon === 'flame' ? FLAME.range : ctl.weapon === 'gun' ? GUN.range : ctl.vehicle ? TANK.range : RIFLE.range;
   ctl.aimC = p.c + (dir.x / len) * reach;
   ctl.aimR = p.r + (dir.y / len) * reach;
 }
@@ -297,6 +307,13 @@ function stickMove() {
 
 /** кнопка огня сама наводится на ближайшего врага */
 function autoAim() {
+  const ride = world.vehicle(0);
+  if (ride) {
+    const d = (e: { c: number; r: number }) => Math.hypot(e.c - ride.x, e.r - ride.y);
+    const t = world.army(1).sort((a, b) => d(a) - d(b))[0];
+    if (t) { world.control[0]!.aimC = t.c; world.control[0]!.aimR = t.r; }
+    return;
+  }
   const ctl = world.control[0], p = world.controlled(0);
   if (!ctl || !p) return;
   const range = ctl.weapon === 'grenade' ? GRENADE.range + 1 : RIFLE.range;
@@ -672,7 +689,7 @@ function hud() {
   radioButton.classList.toggle('active', radioOpen);
   $('radio').hidden = !radioOpen;
   const ctl = world.control[0], p = world.controlled(0), drone = world.drone(0);
-  $('weapons').hidden = !ctl || radioOpen;
+  $('weapons').hidden = !ctl || !!ctl.vehicle || radioOpen;
   if (ctl) {
     WEAPON_IDS.forEach((id, i) => paint(weaponButtons[i], WEAPONS[id].cost, world.canArm(0, id), ctl.weapon === id));
     const w = ctl.weapon;
@@ -680,6 +697,7 @@ function hud() {
   }
   document.body.classList.toggle('touch', touchUI);
   const playing = running && !paused && !world.over;
+  document.body.classList.toggle('riding', !!ctl?.vehicle);
   $('stick').hidden = !playing;
   $('aim').hidden = !playing;
   if (!playing) { aimStick = null; dropStick(); }
@@ -705,14 +723,23 @@ function hud() {
   if (drone && !pending) {
     text = `🛸 Дрон: ещё ${Math.ceil(drone.left)} с<br>${touchUI ? 'джойстик или тап — лететь' : 'WASD/стрелки или клик — лететь'}<br><button id="boom">💥 Взорвать</button>`;
   } else if (pending) {
-    text = pending === 'control' ? 'Выберите свою фигуру' : pending === 'mine' || pending === 'tent' ? 'Выберите пустую клетку своей половины' : 'Выберите точку удара';
-    text += '<br><button id="cancel">Отмена</button>';
+    text = pending === 'control' ? 'Выберите свою фигуру или технику' : pending === 'mine' || pending === 'tent' ? 'Выберите пустую клетку своей половины' : 'Выберите точку удара';
+    // истребитель трудно поймать пальцем — есть и кнопки
+    const rides = pending === 'control' ? world.vehicles(0) : [];
+    text += '<br>' + rides.map((r) => `<button data-ride="${r.id}">${RIDE_NAMES[r.kind]}</button> `).join('') + '<button id="cancel">Отмена</button>';
+  } else if (ctl?.vehicle && world.vehicle(0)) {
+    const ride = world.vehicle(0)!;
+    const left = Math.max(0, Math.ceil('kind' in ride ? FIGHTER.life - ride.age : ride.left));
+    const how = ctl.vehicle === 'tank'
+      ? (touchUI ? 'Левый джойстик — ехать, правый — башня и огонь' : 'WASD/стрелки — ехать, мышь — прицел, ЛКМ/пробел — огонь')
+      : (touchUI ? 'Левый джойстик — курс, правый — огонь' : 'WASD/стрелки — курс, ЛКМ/пробел — огонь');
+    text = `<b>${RIDE_NAMES[ctl.vehicle]} · ${left} с</b><em class="how"><br>${how}</em><br><button id="release">Отпустить${touchUI ? '' : ' (X)'}</button>`;
   } else if (ctl && p) {
     const how = touchUI
       ? (ctl.weapon ? 'Левый джойстик — ход, правый — огонь' : 'Джойстик или тап — ход')
       : (ctl.weapon ? 'ЛКМ/пробел — огонь, ПКМ или Shift+клик — ход' : 'Клик по зелёной клетке — ход');
     const empty = ctl.weapon && ctl.ammo <= 0 ? '<br><b>Нет патронов — ищите жёлтый ящик!</b>' : '';
-    text = `🎮 ${PIECES[p.type].name}<br>${how}${empty}<br><button id="release">Отпустить${touchUI ? '' : ' (X)'}</button>`;
+    text = `<b>🎮 ${PIECES[p.type].name}</b><em class="how"><br>${how}</em>${empty}<br><button id="release">Отпустить${touchUI ? '' : ' (X)'}</button>`;
   } else text = `⏱ ${clock(world.time)} из ${clock(world.rules.timeLimit)}<br>Фигуры: вы ${world.army(0).length} · бот ${world.army(1).length}`;
   const next = world.respawn(0);
   if (next && !pending) text += `<br>🔄 ${PIECES[next.type].name} вернётся через ${Math.ceil(next.left)} с`;
@@ -720,6 +747,7 @@ function hud() {
     $('status').innerHTML = statusHtml = text;
     const release = document.getElementById('release');
     if (release) release.onclick = () => world.release(0);
+    $('status').querySelectorAll<HTMLElement>('[data-ride]').forEach((b) => (b.onclick = () => takeRide(Number(b.dataset.ride))));
     const cancel = document.getElementById('cancel');
     if (cancel) cancel.onclick = () => (pending = null);
     const boom = document.getElementById('boom');
@@ -730,7 +758,9 @@ function hud() {
 function overlay(): Overlay {
   const o: Overlay = { moves: world.manualMoves(0), selected: world.control[0]?.id, pickOwn: pending === 'control' };
   const ctl = world.control[0];
-  const shooter = world.controlled(0);
+  const ride = world.vehicle(0);
+  if (ride) o.ride = ride;
+  const shooter = ride ? { c: ride.x, r: ride.y } : world.controlled(0);
   if (ctl && shooter && aimStick && Math.hypot(aimStick.x, aimStick.y) >= AIM_DEAD) o.aim = { x0: shooter.c, y0: shooter.r, x: ctl.aimC, y: ctl.aimR };
   if (!pending && ctl?.weapon === 'grenade') o.cursor = { c: ctl.aimC, r: ctl.aimR, kind: 'grenade', ok: true };
   if (pending && needsCell(pending)) {
@@ -766,6 +796,9 @@ view.renderer.setAnimationLoop((now) => {
   if (world.drone(0)) {
     const d = view.screenToBoard(right || stick.x, ahead || -stick.y);
     world.steerDrone(0, d.x, d.y);
+  } else if (world.control[0]?.vehicle) {
+    const d = view.screenToBoard(right || stick.x, ahead || -stick.y);
+    world.steer(0, d.x, d.y);
   } else {
     view.pan(right * move, ahead * move);
     if (running && !paused) {

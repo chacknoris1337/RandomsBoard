@@ -1,6 +1,6 @@
 /** Бот пользуется ровно теми же методами World и платит те же очки, что и игрок. */
-import { ability, AbilityId, BOMB, CARPET, DRONE, FLAME, GRENADE, GUN, PAWN_ROW, PIECES, RIFLE, Side, SIZE, WeaponId } from './config';
-import { attacked, idx } from './moves';
+import { ability, AbilityId, BOMB, CARPET, DRONE, FLAME, GRENADE, GUN, PAWN_ROW, PIECES, RIFLE, Side, SIZE, TANK, WeaponId } from './config';
+import { attacked, idx, inside } from './moves';
 import { distField } from './path';
 import { pathRisk } from './auto';
 import type { Piece, World } from './world';
@@ -118,6 +118,9 @@ export class Bot {
       return false;
     }
     if (w.control[side]) return false;
+    // если есть своя техника, иногда садимся за неё
+    const rides = w.vehicles(side);
+    if (rides.length && w.random() < 0.5) return w.takeControl(side, rides[0].id);
     // берём фигуру, ближайшую к врагу
     const enemies = this.enemies();
     const gap = (p: Piece) => Math.min(...enemies.map((e) => Math.hypot(e.c - p.c, e.r - p.r))) + (p.type === 'k' ? 12 : 0) + (p.type === 'p' ? 3 : 0) - (p.type === 's' ? 4 : 0);
@@ -153,8 +156,35 @@ export class Bot {
     return { c: clamp(best.c + err()), r: clamp(best.r + err()) };
   }
 
+  /** ведёт танк или истребитель: к ближайшему врагу и огонь */
+  private ride() {
+    const w = this.world, ctl = w.control[this.side]!, v = w.vehicle(this.side);
+    if (!v) return;
+    const d = (e: Piece) => Math.hypot(e.c - v.x, e.r - v.y);
+    const target = [...this.enemies()].sort((a, b) => d(a) - d(b))[0];
+    if (!target) return;
+    const err = this.cfg.aimError * 0.5;
+    ctl.aimC = target.c + Math.sin(w.time * 5) * err;
+    ctl.aimR = target.r + Math.cos(w.time * 7) * err;
+    ctl.trigger = w.time % 4 < 4 * this.cfg.fire && d(target) < TANK.range;
+    let goal = { x: target.c, y: target.r };
+    if (ctl.vehicle === 'tank') {
+      // танк объезжает камни и держит дистанцию
+      if (d(target) <= TANK.keep && w.sight(v.x, v.y, target.c, target.r)) return w.steer(this.side, 0, 0);
+      const field = distField(w.grid.rocks, [{ c: target.c, r: target.r }]);
+      const c = Math.round(v.x), r = Math.round(v.y);
+      let low = field[idx(c, r)];
+      for (let dc = -1; dc <= 1; dc++)
+        for (let dr = -1; dr <= 1; dr++)
+          if (inside(c + dc, r + dr) && field[idx(c + dc, r + dr)] < low) { low = field[idx(c + dc, r + dr)]; goal = { x: c + dc, y: r + dr }; }
+    }
+    const len = Math.hypot(goal.x - v.x, goal.y - v.y) || 1;
+    w.steer(this.side, (goal.x - v.x) / len, (goal.y - v.y) / len);
+  }
+
   private drive() {
     const w = this.world;
+    if (w.control[this.side]?.vehicle) return this.ride();
     const ctl = w.control[this.side], p = w.controlled(this.side);
     if (!ctl || !p) return;
     const foe: Side = this.side === 0 ? 1 : 0;

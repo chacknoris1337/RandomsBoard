@@ -338,6 +338,41 @@ for (const mode of ['classic', 'sapper', 'domination'] as const) {
   console.log('8×8', mode.padEnd(10), times.join('с '));
 }
 
+// танк и истребитель под самоуправлением
+{
+  seed = 11;
+  const w = new World(rng, true, 'classic', 'field');
+  w.points[0] = 2000;
+  assert.ok(w.callTank(0) && w.callFighter(0));
+  const tank = w.tanks[0], plane = w.planes[0];
+  assert.ok(w.takeControl(0, tank.id), 'танк берётся под управление');
+  assert.equal(w.control[0]!.vehicle, 'tank');
+  assert.ok(!w.canArm(0, 'rifle') && !w.controlled(0), 'технике оружие не выдают');
+  const run = (t: number) => { for (let i = 0; i < t * 30; i++) w.update(1 / 30); };
+  let from = { x: tank.x, y: tank.y };
+  w.steer(0, 1, 0);
+  run(2);
+  assert.ok(tank.x > from.x + 3 && Math.abs(tank.y - from.y) < 1.5, 'танк едет куда ведут');
+  w.steer(0, 0, 0);
+  from = { x: tank.x, y: tank.y };
+  Object.assign(w.control[0]!, { aimC: tank.x, aimR: tank.y + 8, trigger: true });
+  w.events.length = 0;
+  run(1.5);
+  assert.ok(w.events.some((e) => e.type === 'cannon'), 'танк стреляет по команде');
+  assert.ok(Math.hypot(tank.x - from.x, tank.y - from.y) < 0.01, 'без команды танк стоит');
+  assert.ok(w.takeControl(0, plane.id), 'истребитель берётся под управление');
+  Object.assign(plane, { x: 28, y: 16, heading: 0 });
+  w.steer(0, -1, 0);
+  run(1.1);
+  assert.ok(Math.cos(plane.heading) < -0.9, 'истребитель держит курс');
+  w.control[0]!.trigger = true;
+  w.events.length = 0;
+  run(1);
+  assert.ok(w.events.some((e) => e.type === 'shot'), 'истребитель стреляет по команде');
+  run(30);
+  assert.equal(w.control[0], null, 'техника ушла — управление снято');
+}
+
 // бот против бота
 const used = new Set<string>();
 const durations: number[] = [];

@@ -177,3 +177,36 @@ body:not(.touch) #touch, body.menu #touch { display: none; }
   .map canvas { max-width: 80px; }
   .map small { display: none; }
 }
+
+#status em { font-style: normal; }
+
+/* телефон вертикально: интерфейс в две тонкие полосы, поле остаётся видно */
+@media (max-width: 760px) and (orientation: portrait) {
+  body:not(.menu) #top { padding: calc(2px + env(safe-area-inset-top)) 8px 2px; gap: 0 8px; }
+  .money b { font-size: 17px; }
+  .money span { font-size: 9px; }
+  .king { font-size: 10px; }
+  .king div { height: 5px; }
+  .zones { font-size: 10px; }
+  body:not(.menu) #tools { gap: 3px; }
+  #tools button { min-width: 34px; min-height: 30px; padding: 2px 6px; }
+  /* подсказка — одна строка: что под управлением и кнопка */
+  body:not(.menu) #status { max-width: calc(100% - 12px); padding: 3px 6px; font-size: 10px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  #status br, #status .how { display: none; }
+  #status button { margin: 0; padding: 4px 9px; font-size: 11px; }
+  body:not(.menu) #orders { padding: 3px 4px calc(3px + env(safe-area-inset-bottom)); gap: 3px; }
+  .panel { padding: 0; border: 0; background: none; }
+  .panel-head { display: none; }
+  .ability { min-height: 40px; gap: 0; padding: 2px 1px 3px; font-size: 9px; border-radius: 6px; }
+  .ability > span { font-size: 15px; }
+  .ability em { line-height: 1.1; }
+  #weapon-items .ability { flex-direction: row; gap: 4px; min-height: 30px; font-size: 11px; }
+  #weapon-items .ability b { display: none; }
+  .joy { width: 96px; height: 96px; margin-top: -96px; }
+  .joy i { left: 27px; top: 27px; width: 38px; height: 38px; font-size: 19px; }
+  .joy small { display: none; }
+  body.touch #ammo { bottom: calc(var(--dock, 16px) + 100px); min-width: 80px; padding: 2px 8px 6px; }
+  #ammo b { font-size: 15px; }
+  #ammo span { display: none; }
+  #banner { top: 74px; font-size: 16px; }
+}

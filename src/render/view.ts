@@ -22,6 +22,8 @@ export interface Overlay {
   selected?: number;
   cursor?: { c: number; r: number; kind: 'cell' | 'bomb' | 'carpet' | 'grenade'; ok: boolean };
   pickOwn: boolean;
+  /** где отметить управляемую технику */
+  ride?: { x: number; y: number };
   /** линия прицела от управляемой фигуры (сенсорный экран) */
   aim?: { x0: number; y0: number; x: number; y: number };
 }
@@ -374,6 +376,19 @@ export class View {
     return hit && { c: hit.x + (SIZE - 1) / 2, r: (SIZE - 1) / 2 - hit.z };
   }
   aim(x: number, y: number) { return this.point(x, y, AIM_HEIGHT); }
+
+  /** своя техника под пальцем: сравниваем на экране, самолёт летит высоко над доской */
+  vehicleAt(world: World, x: number, y: number): number | undefined {
+    const box = this.renderer.domElement.getBoundingClientRect();
+    let best: number | undefined, near = 48;
+    for (const ride of world.vehicles(0)) {
+      const h = ride.kind === 'fighter' ? (world.planes.find((p) => p.id === ride.id)?.h ?? 4) : 0.6;
+      const q = v(wx(ride.x), h, wz(ride.y)).project(this.camera);
+      const d = Math.hypot(box.left + ((q.x + 1) / 2) * box.width - x, box.top + ((1 - q.y) / 2) * box.height - y);
+      if (d < near) { near = d; best = ride.id; }
+    }
+    return best;
+  }
 
   /** фигура под курсором (по 3D-модели) */
   pieceAt(x: number, y: number): number | undefined {
@@ -729,8 +744,11 @@ export class View {
     this.marks(this.moveMarks, o.moves, '#35e07a');
     this.marks(this.ownMarks, o.pickOwn ? world.army(0) : [], '#ffe23d');
     const sel = o.selected !== undefined ? this.pieces.get(o.selected) : undefined;
-    this.selRing.visible = !!sel;
-    if (sel) {
+    this.selRing.visible = !!sel || !!o.ride;
+    if (o.ride) {
+      this.selRing.position.set(wx(o.ride.x), 0.05, wz(o.ride.y));
+      this.selRing.scale.setScalar(2.2 + Math.sin(this.time * 7) * 0.15);
+    } else if (sel) {
       this.selRing.position.set(sel.group.position.x, 0.04, sel.group.position.z);
       this.selRing.scale.setScalar(1 + Math.sin(this.time * 7) * 0.08);
     }
@@ -961,7 +979,7 @@ export class View {
 
     // камера плавно едет за дроном или управляемой фигурой
     const drone = this.follow && !this.demo ? world.drone(0) : undefined;
-    const p = drone ?? (this.follow ? world.controlled(0) : undefined);
+    const p = drone ?? (this.follow ? world.controlled(0) ?? world.vehicle(0) : undefined);
     if (drone) this.beforeDrone ??= { position: this.camera.position.clone(), target: this.controls.target.clone() };
     else if (this.beforeDrone) {
       this.camera.position.copy(this.beforeDrone.position);
@@ -977,7 +995,8 @@ export class View {
         this.followed = p.id;
         offset.setLength(Math.min(offset.length(), this.camera.aspect < 0.8 ? 40 : 26));
       }
-      this.controls.target.lerp(goal, 1 - Math.exp(-dt * 4));
+      // за самолётом камера поспевает быстрее
+      this.controls.target.lerp(goal, 1 - Math.exp(-dt * ('kind' in p ? 10 : 4)));
       this.camera.position.copy(this.controls.target).add(offset);
     } else this.followed = null;
     if (this.demo) this.orbit();

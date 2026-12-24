@@ -31,7 +31,9 @@ export interface Fallen { type: PieceType; c: number; r: number }
 export interface Tank { id: number; side: Side; x: number; y: number; heading: number; turret: number; hp: number; left: number; reload: number }
 export interface Drone { id: number; side: Side; x: number; y: number; dx: number; dy: number; goal: { x: number; y: number } | null; hp: number; left: number }
 export interface Shell { id: number; side: Side; x: number; y: number; tx: number; ty: number; left: number }
-export interface Control { id: number; weapon: WeaponId | null; ammo: number; trigger: boolean; aimC: number; aimR: number; reload: number }
+export type VehicleKind = 'tank' | 'fighter';
+/** vehicle — управляется техника, а не фигура; dx, dy — куда её ведут */
+export interface Control { id: number; weapon: WeaponId | null; ammo: number; trigger: boolean; aimC: number; aimR: number; reload: number; vehicle?: VehicleKind; dx: number; dy: number }
 export interface Grenade { id: number; side: Side; x0: number; y0: number; tx: number; ty: number; t: number }
 export interface Tent { id: number; side: Side; c: number; r: number; hp: number; left: number; timer: number }
 export interface Crate { id: number; c: number; r: number }
@@ -324,7 +326,28 @@ export class World {
   at(c: number, r: number) { return inside(c, r) ? this.grid[idx(c, r)] : null; }
   king(side: Side) { return this.pieces.find((p) => p.alive && p.type === 'k' && p.side === side); }
   army(side: Side) { return this.pieces.filter((p) => p.alive && p.side === side); }
-  controlled(side: Side) { const c = this.control[side]; return c ? this.piece(c.id) : undefined; }
+  controlled(side: Side) { const c = this.control[side]; return c && !c.vehicle ? this.piece(c.id) : undefined; }
+
+  /** танк или истребитель под управлением */
+  vehicle(side: Side): Tank | Plane | undefined {
+    const c = this.control[side];
+    if (!c?.vehicle) return undefined;
+    return c.vehicle === 'tank' ? this.tanks.find((t) => t.id === c.id) : this.planes.find((p) => p.id === c.id);
+  }
+
+  /** своя техника, которую можно взять под управление */
+  vehicles(side: Side): { id: number; kind: VehicleKind; x: number; y: number }[] {
+    return [
+      ...this.tanks.filter((t) => t.side === side).map((t) => ({ id: t.id, kind: 'tank' as const, x: t.x, y: t.y })),
+      ...this.planes.filter((p) => p.side === side && p.kind === 'fighter' && p.age < FIGHTER.life).map((p) => ({ id: p.id, kind: 'fighter' as const, x: p.x, y: p.y })),
+    ];
+  }
+
+  /** направление движения техники; нулевое — стоять (самолёт летит прямо) */
+  steer(side: Side, dx: number, dy: number) {
+    const c = this.control[side];
+    if (c?.vehicle) Object.assign(c, { dx, dy });
+  }
   /** положение с учётом анимации хода */
   pos(p: Piece) {
     const k = p.t * p.t * (3 - 2 * p.t);
@@ -575,7 +598,9 @@ export class World {
       t.reload -= dt;
       if (t.left <= 0) { this.tanks.splice(this.tanks.indexOf(t), 1); continue; }
       const foe: Side = t.side === 0 ? 1 : 0;
-      const targets = [...this.army(foe).map((p) => this.pos(p)), ...this.tanks.filter((o) => o.side === foe), ...this.tents.filter((o) => o.side === foe).map((o) => ({ x: o.c, y: o.r }))];
+      const ctl = this.control[t.side];
+      if (ctl?.id === t.id) this.driveTank(t, ctl, dt);
+      const targets = ctl?.id === t.id ? [] : [...this.army(foe).map((p) => this.pos(p)), ...this.tanks.filter((o) => o.side === foe), ...this.tents.filter((o) => o.side === foe).map((o) => ({ x: o.c, y: o.r }))];
       let goal: { x: number; y: number } | null = null, best = Infinity;
       for (const q of targets) {
         const d = Math.hypot(q.x - t.x, q.y - t.y);
@@ -591,12 +616,7 @@ export class World {
         const aim = angleDiff(want, t.turret);
         t.turret += Math.sign(aim) * Math.min(Math.abs(aim), TANK.turn * 2 * dt);
         if ((!clear || best > TANK.keep) && Math.abs(turn) < 0.8) {
-          const x = clamp(t.x + Math.cos(t.heading) * TANK.speed * dt, 0, SIZE - 1);
-          const y = clamp(t.y + Math.sin(t.heading) * TANK.speed * dt, 0, SIZE - 1);
-          // в камень не въезжаем: скользим вдоль него
-          if (!isRock(this.grid, Math.round(x), Math.round(y))) { t.x = x; t.y = y; }
-          else if (!isRock(this.grid, Math.round(x), Math.round(t.y))) t.x = x;
-          else if (!isRock(this.grid, Math.round(t.x), Math.round(y))) t.y = y;
+          this.rollTank(t, TANK.speed * dt);
         }
         if (t.reload <= 0 && clear && best <= TANK.range && Math.abs(aim) < 0.15) {
           t.reload = TANK.reload;
@@ -614,6 +634,40 @@ export class World {
         this.explode(mine.c, mine.r, MINE.radius, MINE.damage, mine.side, false, false);
       }
     }
+  }
+
+  private rollTank(t: Tank, step: number) {
+    const x = clamp(t.x + Math.cos(t.heading) * step, 0, SIZE - 1);
+    const y = clamp(t.y + Math.sin(t.heading) * step, 0, SIZE - 1);
+    // в камень не въезжаем: скользим вдоль него
+    if (!isRock(this.grid, Math.round(x), Math.round(y))) { t.x = x; t.y = y; }
+    else if (!isRock(this.grid, Math.round(x), Math.round(t.y))) t.x = x;
+    else if (!isRock(this.grid, Math.round(t.x), Math.round(y))) t.y = y;
+  }
+
+  /** танк под управлением: едет куда ведут, бьёт в точку прицела */
+  private driveTank(t: Tank, ctl: Control, dt: number) {
+    if (Math.hypot(ctl.dx, ctl.dy) > 0.2) {
+      const turn = angleDiff(Math.atan2(ctl.dy, ctl.dx), t.heading);
+      t.heading += Math.sign(turn) * Math.min(Math.abs(turn), TANK.turn * 1.6 * dt);
+      // водитель разгоняет танк чуть сильнее автопилота
+      if (Math.abs(turn) < 1) this.rollTank(t, TANK.speed * 1.3 * dt);
+    }
+    const aim = angleDiff(Math.atan2(ctl.aimR - t.y, ctl.aimC - t.x), t.turret);
+    t.turret += Math.sign(aim) * Math.min(Math.abs(aim), TANK.turn * 3 * dt);
+    if (!ctl.trigger || t.reload > 0 || Math.abs(aim) > 0.2) return;
+    t.reload = TANK.reload;
+    // снаряд летит до точки прицела, но не дальше дальности и не сквозь камень
+    const far = Math.min(TANK.range, Math.hypot(ctl.aimC - t.x, ctl.aimR - t.y));
+    let d = 0, x = t.x, y = t.y;
+    while (d < far) {
+      d = Math.min(far, d + 0.5);
+      x = t.x + Math.cos(t.turret) * d;
+      y = t.y + Math.sin(t.turret) * d;
+      if (isRock(this.grid, Math.round(x), Math.round(y))) break;
+    }
+    this.shells.push({ id: this.nextId++, side: t.side, x: t.x, y: t.y, tx: x, ty: y, left: d / TANK.shellSpeed });
+    this.emit({ type: 'cannon', x: t.x, y: t.y, dir: t.turret });
   }
 
   /** следующая клетка пути в обход камней */
@@ -711,18 +765,26 @@ export class World {
   }
 
   takeControl(side: Side, pieceId: number): boolean {
+    const v = this.vehicles(side).find((v) => v.id === pieceId);
+    if (v) {
+      if (this.control[side]?.id === v.id || !this.canUse(side, 'control')) return false;
+      this.release(side);
+      this.pay(side, 'control');
+      this.control[side] = { id: v.id, vehicle: v.kind, weapon: null, ammo: 0, trigger: false, aimC: v.x, aimR: v.y + forward(side) * 5, reload: 0, dx: 0, dy: 0 };
+      return true;
+    }
     const p = this.piece(pieceId);
     if (!p || p.side !== side || this.control[side]?.id === p.id || !this.canUse(side, 'control')) return false;
     this.release(side);
     this.pay(side, 'control');
     // солдат приходит со своим ружьём
     const weapon = p.type === 's' ? 'rifle' : null;
-    this.control[side] = { id: p.id, weapon, ammo: weapon ? WEAPONS[weapon].ammo : 0, trigger: false, aimC: p.c, aimR: p.r + forward(side), reload: 0 };
+    this.control[side] = { id: p.id, weapon, ammo: weapon ? WEAPONS[weapon].ammo : 0, trigger: false, aimC: p.c, aimR: p.r + forward(side), reload: 0, dx: 0, dy: 0 };
     p.wait = 0;
     return true;
   }
 
-  canArm(side: Side, id: WeaponId) { return !this.over && !!this.control[side] && this.points[side] >= WEAPONS[id].cost; }
+  canArm(side: Side, id: WeaponId) { return !this.over && !!this.controlled(side) && this.points[side] >= WEAPONS[id].cost; }
 
   /** выдать управляемой фигуре оружие с полным боезапасом */
   arm(side: Side, id: WeaponId): boolean {
@@ -856,6 +918,12 @@ export class World {
     for (const side of [0, 1] as Side[]) {
       const ctl = this.control[side];
       if (!ctl) continue;
+      // технику двигают updateTanks и updateFighter; здесь только снимаем управление с погибшей
+      if (ctl.vehicle) {
+        const v = this.vehicle(side);
+        if (!v || ('kind' in v && v.age >= FIGHTER.life)) this.control[side] = null;
+        continue;
+      }
       const p = this.piece(ctl.id);
       ctl.reload -= dt;
       if (!p) { this.release(side); continue; }
@@ -1052,8 +1120,10 @@ export class World {
     const rival = this.planes.find((o) => o.kind === 'fighter' && o.side === foe && o.hp > 0);
     pl.h = FIGHTER.height + Math.sin(pl.age * 2.3 + pl.id) * 1.6;
     pl.maneuver -= dt;
+    const ctl = this.control[pl.side];
+    const pilot = !leaving && ctl?.id === pl.id ? ctl : null;
     // манёвры коротки и беспорядочны: заход на цель, вылет за доску или погоня
-    if (!leaving && (pl.maneuver <= 0 || (pl.goal && Math.hypot(pl.goal.x - pl.x, pl.goal.y - pl.y) < 2.5))) {
+    if (!leaving && !pilot && (pl.maneuver <= 0 || (pl.goal && Math.hypot(pl.goal.x - pl.x, pl.goal.y - pl.y) < 2.5))) {
       pl.maneuver = 0.8 + this.random() * 1.6;
       pl.chase = !!rival && this.random() < 0.7;
       const enemies = this.army(foe);
@@ -1067,13 +1137,19 @@ export class World {
     }
     if (leaving) pl.goal = { x: pl.x, y: pl.side === 0 ? -30 : SIZE + 30 };
     else if (pl.chase && rival) pl.goal = { x: rival.x + Math.cos(rival.heading) * 2, y: rival.y + Math.sin(rival.heading) * 2 };
+    if (pilot) {
+      // пилот задаёт курс; далеко за доской самолёт сам разворачивается назад
+      const out = far(pl, 8);
+      pl.goal = out ? { x: SIZE / 2, y: SIZE / 2 }
+        : Math.hypot(pilot.dx, pilot.dy) > 0.2 ? { x: pl.x + pilot.dx * 10, y: pl.y + pilot.dy * 10 } : null;
+    }
     if (pl.goal) {
       const d = angleDiff(Math.atan2(pl.goal.y - pl.y, pl.goal.x - pl.x), pl.heading);
       pl.heading += Math.sign(d) * Math.min(Math.abs(d), FIGHTER.turn * dt);
     }
     pl.x += Math.cos(pl.heading) * FIGHTER.speed * dt;
     pl.y += Math.sin(pl.heading) * FIGHTER.speed * dt;
-    if (leaving || pl.reload > 0) return;
+    if (leaving || pl.reload > 0 || (pilot && !pilot.trigger)) return;
 
     const ahead = (q: { x: number; y: number }, cone: number) => Math.abs(angleDiff(Math.atan2(q.y - pl.y, q.x - pl.x), pl.heading)) < cone;
     let target: { x: number; y: number } | null = null, prey: Plane | undefined, h = 0;
@@ -1087,6 +1163,8 @@ export class World {
         if (d < best && d > 1.5 && ahead(q, 0.5)) { best = d; target = q; }
       }
     }
+    // без цели пилот всё равно может стрелять прямо по курсу
+    if (!target && pilot) target = { x: pl.x + Math.cos(pl.heading) * 8, y: pl.y + Math.sin(pl.heading) * 8 };
     if (!target) return;
     pl.burst = (pl.burst + 1) % FIGHTER.burst;
     pl.reload = pl.burst ? 0.07 : 0.35;

@@ -55,7 +55,7 @@ export type AbilityId = 'control' | 'mine' | 'reserve' | 'drone' | 'tent' | 'fig
 export interface AbilityDef { id: AbilityId; name: string; icon: string; cost: number; cooldown: number; desc: string; radio?: boolean }
 
 export const ABILITIES: AbilityDef[] = [
-  { id: 'control', name: 'Самоуправление', icon: '🎮', cost: 50, cooldown: 0, desc: 'Берёте фигуру под управление, пока она жива. Ей можно выдать оружие' },
+  { id: 'control', name: 'Самоуправление', icon: '🎮', cost: 50, cooldown: 0, desc: 'Берёте под управление фигуру, танк или истребитель. Фигуре можно выдать оружие' },
   { id: 'mine', name: 'Мина', icon: '💣', cost: 60, cooldown: 3, desc: 'На своей половине. Взрывает и своих' },
   { id: 'reserve', name: 'Резерв', icon: '🚑', cost: 120, cooldown: 12, desc: 'Возвращает в строй самую ценную из павших фигур' },
   { id: 'drone', name: 'Дрон', icon: '🛸', cost: 150, cooldown: 12, desc: 'Летит над камнями по вашей команде и взрывается среди врагов' },
