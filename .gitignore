@@ -4,3 +4,4 @@ dist
 # ключ подписи Android-приложения
 android/release.keystore
 android/release.password
+__pycache__/
