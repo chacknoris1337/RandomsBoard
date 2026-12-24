@@ -6,6 +6,7 @@ import type { Move } from '../sim/moves';
 import { GameEvent, Piece, World } from '../sim/world';
 import { bombModel, crateModel, droneModel, grenadeModel, rockModel, tentModel, mineModel, pieceModel, planeModel, SIDE_COLOR, tankModel, weaponModel } from './models';
 import { Particles } from './particles';
+import type { Graphics } from '../ui/settings';
 
 export const wx = (c: number) => c - (SIZE - 1) / 2;
 export const wz = (r: number) => (SIZE - 1) / 2 - r;
@@ -61,6 +62,33 @@ export class View {
   dock = 0;
   private lift = 0;
 
+  setGraphics(g: Graphics) {
+    this.graphics = { ...g };
+    this.renderer.setPixelRatio({ low: Math.min(devicePixelRatio, 1) * 0.75, mid: Math.min(devicePixelRatio, 1.5), high: Math.min(devicePixelRatio, 2) }[g.resolution]);
+    this.resize();
+    const size = g.shadows === 'sharp' ? 2048 : 1024;
+    this.sun.castShadow = g.shadows !== 'off';
+    if (this.sun.shadow.mapSize.x !== size) {
+      this.sun.shadow.mapSize.set(size, size);
+      this.sun.shadow.map?.dispose();
+      this.sun.shadow.map = null;
+    }
+    this.fx.density = { low: 0.35, mid: 0.7, high: 1 }[g.effects];
+    this.fx.limit = { low: 350, mid: 1100, high: 2600 }[g.effects];
+    this.debrisScale = this.fx.density;
+    for (const l of this.lights) l.visible = g.effects !== 'low';
+  }
+
+  /** серое поле — в сапёре и захвате точек, если в настройках не выбрано другое */
+  private syncBoard(world: World) {
+    const style = this.graphics?.board ?? 'auto';
+    const gray = style === 'gray' || (style === 'auto' && (!!world.minefield || world.zones.length > 0));
+    if (gray !== this.boardGray) {
+      this.boardGray = gray;
+      this.buildBoard();
+    }
+  }
+
   private liftView() {
     const { clientWidth: w, clientHeight: h } = this.renderer.domElement;
     this.lift += (this.dock / 2 - this.lift) * 0.12;
@@ -72,6 +100,9 @@ export class View {
   private grenades = new Map<number, THREE.Group>();
   private board = new THREE.Group();
   private boardSize = 0;
+  private boardGray = false;
+  private graphics?: Graphics;
+  private debrisScale = 1;
   private sun!: THREE.DirectionalLight;
   /** сапёр: холст с цифрами поверх доски */
   private hintMap: { canvas: HTMLCanvasElement; texture: THREE.CanvasTexture; mesh: THREE.Mesh; source: Uint8Array; version: number } | null = null;
@@ -97,7 +128,6 @@ export class View {
   private followed: number | null = null;
 
   constructor(private host: HTMLElement) {
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, TOUCH ? 1.5 : 2));
     this.renderer.shadowMap.enabled = true;
     host.appendChild(this.renderer.domElement);
     this.scene.background = new THREE.Color('#121722');
@@ -105,13 +135,12 @@ export class View {
     const sun = new THREE.DirectionalLight('#fff1d8', 1.9);
     sun.position.set(-14, 30, 16);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(TOUCH ? 1024 : 2048, TOUCH ? 1024 : 2048);
     Object.assign(sun.shadow.camera, { left: -26, right: 26, top: 26, bottom: -26, far: 90 });
     this.sun = sun;
     this.scene.add(sun, this.board);
     this.buildBoard();
     this.scene.add(this.rocks);
-    this.fx = new Particles(this.scene, TOUCH ? 900 : 2600);
+    this.fx = new Particles(this.scene, 2600);
 
     this.tracers = new THREE.InstancedMesh(new THREE.BoxGeometry(0.8, 0.07, 0.07), new THREE.MeshBasicMaterial({ color: '#ffe680' }), 300);
     this.tracers.frustumCulled = false;
@@ -141,6 +170,12 @@ export class View {
 
   private buildBoard() {
     this.boardSize = SIZE;
+    for (const o of this.board.children as THREE.Mesh[]) {
+      const m = o.material as THREE.MeshStandardMaterial;
+      m.map?.dispose();
+      m.dispose();
+      o.geometry.dispose();
+    }
     this.board.clear();
     const span = SIZE / 2 + 10;
     Object.assign(this.sun.shadow.camera, { left: -span, right: span, top: span, bottom: -span, far: span * 4 });
@@ -150,10 +185,25 @@ export class View {
     const el = document.createElement('canvas');
     el.width = el.height = SIZE * px;
     const c = el.getContext('2d')!;
+    const [light, dark] = this.boardGray ? ['#b4b8bd', '#8b9097'] : ['#d9c8a0', '#87603f'];
     for (let r = 0; r < SIZE; r++)
       for (let col = 0; col < SIZE; col++) {
-        c.fillStyle = (r + col) % 2 ? '#d9c8a0' : '#87603f';
-        c.fillRect(col * px, r * px, px, px);
+        const x = col * px, y = r * px;
+        c.fillStyle = (r + col) % 2 ? light : dark;
+        c.fillRect(x, y, px, px);
+        // фаска: каждая клетка читается как отдельная плитка
+        c.fillStyle = '#ffffff24';
+        c.fillRect(x, y, px, 1);
+        c.fillRect(x, y, 1, px);
+        c.fillStyle = '#00000030';
+        c.fillRect(x, y + px - 1, px, 1);
+        c.fillRect(x + px - 1, y, 1, px);
+        // зерно камня или дерева
+        for (let i = 0; i < 9; i++) {
+          c.fillStyle = Math.random() < 0.5 ? '#ffffff12' : '#00000016';
+          if (this.boardGray) c.fillRect(x + Math.random() * (px - 3), y + Math.random() * (px - 3), 1 + Math.random() * 2, 1 + Math.random() * 2);
+          else c.fillRect(x + 1, y + 2 + Math.random() * (px - 5), px - 2, 1);
+        }
       }
     // граница половин — мины можно ставить только на своей
     c.fillStyle = '#ffffff70';
@@ -163,7 +213,7 @@ export class View {
     map.anisotropy = 8;
     const top = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map, roughness: 0.85 }));
     top.receiveShadow = true;
-    const rim = new THREE.Mesh(new THREE.BoxGeometry(SIZE + 1.2, 0.8, SIZE + 1.2), new THREE.MeshStandardMaterial({ color: '#3b2a1d', roughness: 0.6 }));
+    const rim = new THREE.Mesh(new THREE.BoxGeometry(SIZE + 1.2, 0.8, SIZE + 1.2), new THREE.MeshStandardMaterial({ color: this.boardGray ? '#3a3e45' : '#3b2a1d', roughness: 0.6 }));
     rim.position.y = -0.42;
     this.board.add(top, rim);
   }
@@ -201,9 +251,9 @@ export class View {
         const x = col * px, y = (SIZE - 1 - r) * px;
         if (!world.open[r * SIZE + col]) {
           // нераскрытая клетка — «крышка», под которой может быть мина
-          c.fillStyle = '#56657e';
+          c.fillStyle = '#5c6066';
           c.fillRect(x + 1, y + 1, px - 2, px - 2);
-          c.fillStyle = '#7c8ca8';
+          c.fillStyle = '#8a8f96';
           c.fillRect(x + 1, y + 1, px - 2, 3);
           c.fillRect(x + 1, y + 1, 3, px - 2);
           continue;
@@ -408,6 +458,7 @@ export class View {
       const x = wx(p.x), z = wz(p.y);
       const turn = g.userData.heading === undefined ? 0 : Math.atan2(Math.sin(p.heading - g.userData.heading), Math.cos(p.heading - g.userData.heading));
       g.userData.heading = p.heading;
+      for (const o of g.children) if (o.name === 'prop') o.rotation.x = this.time * 28;
       // крен в вираже и время от времени «бочка»
       g.userData.bank = (g.userData.bank ?? 0) * 0.85 - Math.max(-1.1, Math.min(1.1, turn * 22)) * 0.15;
       const phase = (p.age + p.id * 1.7) % 4.5;
@@ -507,7 +558,7 @@ export class View {
   private chunks(x: number, y: number, z: number, n: number, color: string, speed: number) {
     let mat = this.debrisMaterials.get(color);
     if (!mat) this.debrisMaterials.set(color, (mat = new THREE.MeshStandardMaterial({ color, roughness: 0.8 })));
-    for (let i = 0; i < n && this.debris.length < 260; i++) {
+    for (let i = 0; i < Math.ceil(n * this.debrisScale) && this.debris.length < 260 * this.debrisScale; i++) {
       const m = this.debrisPool.pop() ?? new THREE.Mesh(this.debrisGeo, mat);
       m.material = mat;
       m.position.set(x + rnd(0.3), y + Math.random() * 0.4, z + rnd(0.3));
@@ -862,6 +913,7 @@ export class View {
   update(world: World, overlay: Overlay, dt: number) {
     this.time += dt;
     this.syncRocks(world);
+    this.syncBoard(world);
     this.syncHints(world);
     this.syncZones(world);
     this.syncPieces(world, dt);
@@ -916,6 +968,7 @@ export class View {
     else this.controls.update();
 
     this.shake *= Math.exp(-dt * 6);
+    if (this.graphics?.shake === 'off') this.shake = 0;
     const s = v(rnd(this.shake), rnd(this.shake), rnd(this.shake));
     this.camera.position.add(s);
     this.liftView();

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { PieceType, Side } from '../sim/config';
 
 const std = (color: string, rough = 0.5, metal = 0.15) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
@@ -114,26 +115,129 @@ export function weaponModel(kind: 'gun' | 'flame' | 'rifle' | 'grenade'): THREE.
 }
 
 /** Нос самолёта смотрит вдоль +X. */
-export function planeModel(kind: 'fighter' | 'bomber', side: Side): THREE.Group {
-  const g = new THREE.Group();
-  const hull = std(side ? '#7d3a32' : '#57799a', 0.4, 0.5);
-  const big = kind === 'bomber';
-  const len = big ? 3.4 : 2.4;
-  const fus = mesh(cyl(big ? 0.34 : 0.22, big ? 0.24 : 0.14, len), hull);
-  fus.rotation.z = -Math.PI / 2;
-  const nose = mesh(geo(`cone${kind}`, () => new THREE.ConeGeometry(big ? 0.34 : 0.22, 0.6, 20)), DARK, len / 2 + 0.3, 0, 0);
-  nose.rotation.z = -Math.PI / 2;
-  g.add(fus, nose, mesh(box(big ? 0.9 : 0.7, 0.08, big ? 5 : 3), hull, 0.1, 0, 0), mesh(box(0.45, 0.06, big ? 1.8 : 1.2), hull, -len / 2, 0.02, 0), mesh(box(0.45, 0.65, 0.07), hull, -len / 2, 0.35, 0));
-  g.add(mesh(ball(0.18), std('#9fe3ff', 0.1, 0.3), big ? 0.9 : 0.5, big ? 0.28 : 0.18, 0));
-  for (const s of [-1, 1]) {
-    g.add(mesh(ball(0.1), TEAM[side], 0.1, 0.05, s * (big ? 2.5 : 1.5)));
-    if (big) {
-      const engine = mesh(cyl(0.18, 0.18, 0.8), DARK, 0.45, -0.12, s * 1.2);
-      engine.rotation.z = Math.PI / 2;
-      g.add(engine);
-    }
+// ───────────── техника: собирается один раз и склеивается по материалам ─────────────
+
+const GLASS = std('#9fe3ff', 0.08, 0.5);
+const RUBBER = std('#15171b', 0.9, 0.1);
+const templates = new Map<string, THREE.Group>();
+
+/** склеивает неподвижные детали в один меш на материал — детализация не бьёт по телефонам */
+function bake(source: THREE.Group): THREE.Group {
+  source.updateMatrixWorld(true);
+  const parts = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  source.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return;
+    const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+    g.applyMatrix4(o.matrixWorld);
+    const list = parts.get(o.material as THREE.Material) ?? [];
+    list.push(g);
+    parts.set(o.material as THREE.Material, list);
+  });
+  const out = new THREE.Group();
+  for (const [material, list] of parts) out.add(mesh(mergeGeometries(list)!, material));
+  return out;
+}
+
+const cached = (key: string, make: () => THREE.Group) => {
+  if (!templates.has(key)) templates.set(key, make());
+  return templates.get(key)!.clone(true);
+};
+
+/** плоская деталь по контуру, лежит в плоскости XZ */
+function slab(points: [number, number][], thick: number) {
+  const shape = new THREE.Shape(points.map(([x, z]) => new THREE.Vector2(x, z)));
+  return new THREE.ExtrudeGeometry(shape, { depth: thick, bevelEnabled: true, bevelSize: thick * 0.25, bevelThickness: thick * 0.25, bevelSegments: 1 }).rotateX(Math.PI / 2).translate(0, thick / 2, 0);
+}
+
+/** деталь по боковому контуру (XY), выдавлена в ширину */
+function side3d(points: [number, number][], width: number, bevel = 0.04) {
+  const shape = new THREE.Shape(points.map(([x, y]) => new THREE.Vector2(x, y)));
+  return new THREE.ExtrudeGeometry(shape, { depth: width, bevelEnabled: true, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 1 }).translate(0, 0, -width / 2);
+}
+
+/** цилиндр вдоль оси X (стволы, гондолы) или Z (катки) */
+function rod(a: number, b: number, len: number, m: THREE.Material, x: number, y: number, z: number, axis: 'x' | 'z' = 'x') {
+  const o = mesh(cyl(a, b, len), m, x, y, z);
+  if (axis === 'x') o.rotation.z = -Math.PI / 2;
+  else o.rotation.x = Math.PI / 2;
+  return o;
+}
+
+function propeller(radius: number, x: number, y: number, z: number) {
+  const p = new THREE.Group();
+  p.name = 'prop';
+  for (let i = 0; i < 3; i++) {
+    const arm = new THREE.Group();
+    arm.rotation.x = (i * Math.PI * 2) / 3;
+    arm.add(mesh(box(0.03, radius, 0.09), DARK, 0, radius / 2, 0), mesh(box(0.035, 0.08, 0.095), std('#ffd24a'), 0, radius - 0.04, 0));
+    p.add(arm);
   }
-  return g;
+  p.position.set(x, y, z);
+  return p;
+}
+
+export function planeModel(kind: 'fighter' | 'bomber', side: Side): THREE.Group {
+  return cached(`plane-${kind}-${side}`, () => {
+    const body = new THREE.Group(), props: THREE.Group[] = [];
+    const hull = std(side ? '#7d3a32' : '#57799a', 0.4, 0.5);
+    const camo = std(side ? '#5a2824' : '#3d5873', 0.5, 0.4);
+    const big = kind === 'bomber';
+    const len = big ? 3.6 : 2.5, rad = big ? 0.36 : 0.24;
+    // фюзеляж — тело вращения с сужающимся хвостом
+    const profile: [number, number][] = [[0, -len / 2 - 0.25], [rad * 0.22, -len / 2 - 0.15], [rad * 0.55, -len / 4], [rad, len / 8], [rad * 0.95, len / 3], [rad * 0.6, len / 2], [0, len / 2 + 0.04]];
+    body.add(mesh(lathe(`fus-${kind}`, profile).clone().rotateZ(-Math.PI / 2), hull));
+    const half = big ? 2.7 : 1.65, chord = big ? 0.85 : 0.72;
+    for (const s of [-1, 1]) {
+      // крыло с сужением и элероном
+      body.add(mesh(slab([[0.55, 0], [0.22, s * half], [-0.08, s * half], [0.55 - chord - 0.1, 0]], 0.07), hull, 0, -0.04, 0));
+      body.add(mesh(box(0.1, 0.085, half * 0.4), camo, -0.14, -0.04, s * half * 0.66));
+      // хвостовое оперение
+      body.add(mesh(slab([[-len / 2 + 0.28, 0], [-len / 2 - 0.02, s * (big ? 1.05 : 0.72)], [-len / 2 - 0.22, s * (big ? 1.05 : 0.72)], [-len / 2 - 0.2, 0]], 0.05), hull, 0, 0.05, 0));
+      // опознавательные круги на крыльях
+      body.add(mesh(cyl(0.19, 0.19, 0.015), METAL, 0.17, 0.02, s * half * 0.72), mesh(cyl(0.13, 0.13, 0.025), TEAM[side], 0.17, 0.025, s * half * 0.72));
+      body.add(mesh(box(0.1, 0.09, 0.14), TEAM[side], 0.08, -0.04, s * half));
+    }
+    const fin = (z: number, h: number) => body.add(mesh(side3d([[-len / 2 + 0.35, 0], [-len / 2 - 0.05, h], [-len / 2 - 0.25, h], [-len / 2 - 0.22, 0]], 0.05, 0.012), camo, 0, 0.06, z));
+    // полосы цвета стороны на хвосте
+    body.add(rod(rad * 0.62, rad * 0.55, 0.14, TEAM[side], -len / 3, 0, 0));
+    if (big) {
+      for (const s of [-1, 1]) {
+        fin(s * 1.05, 0.55);
+        for (const [z, x] of [[0.85, 0.55], [1.75, 0.45]]) {
+          body.add(rod(0.17, 0.13, 0.75, camo, x, -0.09, s * z), rod(0.175, 0.175, 0.08, DARK, x + 0.4, -0.09, s * z), rod(0.02, 0.06, 0.14, METAL, x + 0.5, -0.09, s * z));
+          body.add(rod(0.03, 0.03, 0.18, DARK, x - 0.3, 0.02, s * z + 0.13));
+          props.push(propeller(0.36, x + 0.48, -0.09, s * z));
+        }
+      }
+      // остеклённый нос, кабина, турели и бомболюк
+      body.add(mesh(ball(0.27), GLASS, len / 2 - 0.02, 0, 0), rod(0.275, 0.275, 0.04, DARK, len / 2 - 0.03, 0, 0));
+      body.add(mesh(box(0.55, 0.16, 0.34), GLASS, 1.05, 0.33, 0), mesh(box(0.05, 0.19, 0.36), DARK, 1.05, 0.33, 0));
+      for (const [x, y] of [[0.1, 0.38], [-len / 2 - 0.2, 0.03]]) {
+        body.add(mesh(ball(0.15), GLASS, x, y, 0));
+        for (const s of [-1, 1]) body.add(rod(0.022, 0.022, 0.4, DARK, x - 0.2, y + 0.06, s * 0.06));
+      }
+      body.add(mesh(box(1.1, 0.04, 0.34), DARK, 0, -0.34, 0), mesh(box(1.1, 0.05, 0.02), METAL, 0, -0.35, 0));
+    } else {
+      fin(0, 0.66);
+      // кок винта, фонарь кабины с переплётом, выхлопные патрубки и пушки
+      body.add(rod(0, 0.13, 0.3, TEAM[side], len / 2 + 0.17, 0, 0), rod(rad * 0.68, rad * 0.68, 0.06, DARK, len / 2 - 0.02, 0, 0));
+      props.push(propeller(0.55, len / 2 + 0.1, 0, 0));
+      const canopy = mesh(ball(0.19), GLASS, 0.22, 0.2, 0);
+      canopy.scale.set(1.9, 0.85, 0.85);
+      body.add(canopy, mesh(box(0.04, 0.2, 0.3), DARK, 0.22, 0.25, 0), mesh(box(0.55, 0.05, 0.02), DARK, 0.2, 0.37, 0));
+      for (const s of [-1, 1]) {
+        for (let i = 0; i < 4; i++) body.add(mesh(box(0.08, 0.05, 0.06), DARK, 0.85 - i * 0.12, 0.07, s * rad * 0.92));
+        body.add(rod(0.028, 0.028, 0.45, DARK, 0.55, -0.05, s * 0.62), rod(0.028, 0.028, 0.35, DARK, 0.5, -0.05, s * 0.85));
+        // подвесные ракеты
+        for (const z of [1.0, 1.2]) body.add(rod(0.04, 0.04, 0.42, METAL, 0.2, -0.13, s * z), rod(0, 0.04, 0.1, TEAM[side], 0.46, -0.13, s * z));
+      }
+    }
+    body.add(rod(0.008, 0.008, 0.5, DARK, -0.35, rad + 0.04, 0));
+    const g = bake(body);
+    // винты крутятся — их не склеиваем
+    g.add(...props);
+    return g;
+  });
 }
 
 export function bombModel(radius: number): THREE.Group {
@@ -148,19 +252,67 @@ export function bombModel(radius: number): THREE.Group {
 
 /** Корпус смотрит вдоль +X; башня вращается отдельно. */
 export function tankModel(side: Side): { group: THREE.Group; hull: THREE.Group; turret: THREE.Group } {
-  const group = new THREE.Group(), hull = new THREE.Group(), turret = new THREE.Group();
   const paint = std(side ? '#8a3f34' : '#4d6f52', 0.6, 0.3);
-  hull.add(mesh(box(2, 0.45, 1.05), paint, 0, 0.42, 0));
-  for (const s of [-1, 1]) {
-    hull.add(mesh(box(2.2, 0.45, 0.36), DARK, 0, 0.24, s * 0.66), mesh(box(1.8, 0.06, 0.1), TEAM[side], 0, 0.5, s * 0.8));
-  }
-  const gun = mesh(cyl(0.09, 0.09, 1.5), METAL, 1.05, 0.9, 0);
-  gun.rotation.z = Math.PI / 2;
-  turret.add(mesh(cyl(0.4, 0.5, 0.42), paint, 0, 0.86, 0), gun, mesh(cyl(0.17, 0.17, 0.12), DARK, -0.1, 1.12, 0));
+  const dark = std(side ? '#63291f' : '#354f3a', 0.7, 0.3);
+  const hull = cached(`hull-${side}`, () => {
+    const g = new THREE.Group();
+    // корпус со скошенным лбом и кормой
+    g.add(mesh(side3d([[-1.02, 0.34], [0.82, 0.3], [1.1, 0.46], [0.66, 0.68], [-0.92, 0.68], [-1.08, 0.56]], 0.9), paint));
+    for (const s of [-1, 1]) {
+      // гусеница, катки, ведущее колесо и траки
+      g.add(mesh(side3d([[-0.95, 0.04], [0.95, 0.04], [1.16, 0.24], [1.0, 0.44], [-1.0, 0.44], [-1.16, 0.24]], 0.26, 0.02), RUBBER, 0, 0, s * 0.64));
+      for (let i = 0; i < 5; i++) {
+        const x = -0.72 + i * 0.36;
+        g.add(rod(0.15, 0.15, 0.32, dark, x, 0.19, s * 0.65, 'z'), rod(0.06, 0.06, 0.36, METAL, x, 0.19, s * 0.66, 'z'));
+      }
+      for (const x of [-1.0, 1.0]) g.add(rod(0.13, 0.13, 0.33, DARK, x, 0.26, s * 0.65, 'z'), rod(0.05, 0.05, 0.37, METAL, x, 0.26, s * 0.66, 'z'));
+      for (let i = 0; i < 13; i++) g.add(mesh(box(0.07, 0.04, 0.34), METAL, -0.96 + i * 0.16, 0.025, s * 0.64), mesh(box(0.07, 0.035, 0.34), DARK, -0.96 + i * 0.16, 0.475, s * 0.64));
+      // крыло, бортовые экраны, ящики и цветная полоса
+      g.add(mesh(box(2.16, 0.05, 0.38), paint, 0, 0.53, s * 0.66), mesh(box(1.5, 0.06, 0.04), TEAM[side], -0.05, 0.53, s * 0.86));
+      for (let i = 0; i < 4; i++) g.add(mesh(box(0.43, 0.2, 0.035), dark, -0.68 + i * 0.46, 0.42, s * 0.85));
+      g.add(mesh(box(0.42, 0.13, 0.2), dark, -0.55, 0.62, s * 0.66), mesh(box(0.05, 0.14, 0.21), METAL, -0.55, 0.62, s * 0.66));
+      // фары и выхлоп
+      g.add(rod(0.06, 0.06, 0.08, DARK, 1.0, 0.6, s * 0.34), mesh(ball(0.04), GLASS, 1.05, 0.6, s * 0.34));
+      g.add(rod(0.07, 0.07, 0.22, DARK, -1.14, 0.56, s * 0.26), rod(0.045, 0.045, 0.06, RUBBER, -1.27, 0.56, s * 0.26));
+    }
+    // решётка двигателя, люк водителя, запасные траки
+    for (let i = 0; i < 5; i++) g.add(mesh(box(0.05, 0.02, 0.6), RUBBER, -0.86 + i * 0.09, 0.725, 0));
+    g.add(mesh(cyl(0.13, 0.13, 0.04), dark, 0.5, 0.73, -0.2), mesh(box(0.04, 0.04, 0.12), GLASS, 0.64, 0.73, -0.2));
+    for (let i = 0; i < 4; i++) {
+      const link = mesh(box(0.08, 0.04, 0.16), DARK, 0.9, 0.59, -0.27 + i * 0.18);
+      link.rotation.z = -0.46;
+      g.add(link);
+    }
+    return bake(g);
+  });
+  const turret = cached(`turret-${side}`, () => {
+    const g = new THREE.Group();
+    // гранёная башня
+    g.add(mesh(cyl(0.44, 0.47, 0.07), DARK, 0, 0.74, 0));
+    g.add(mesh(slab([[0.52, -0.22], [0.52, 0.22], [0.22, 0.47], [-0.38, 0.43], [-0.6, 0.24], [-0.6, -0.24], [-0.38, -0.43], [0.22, -0.47]], 0.3), paint, 0, 0.92, 0));
+    // маска орудия, ствол с эжектором и дульным тормозом
+    g.add(mesh(box(0.18, 0.25, 0.36), dark, 0.58, 0.92, 0), rod(0.1, 0.1, 0.24, METAL, 0.76, 0.92, 0), rod(0.065, 0.075, 1.3, METAL, 1.4, 0.92, 0));
+    g.add(rod(0.095, 0.095, 0.24, dark, 1.45, 0.92, 0), rod(0.11, 0.11, 0.2, DARK, 2.08, 0.92, 0), rod(0.05, 0.05, 0.02, RUBBER, 2.19, 0.92, 0));
+    // командирская башенка со смотровыми щелями и пулемётом
+    g.add(mesh(cyl(0.19, 0.21, 0.13), dark, -0.14, 1.13, -0.14), mesh(cyl(0.14, 0.14, 0.04), paint, -0.14, 1.21, -0.14));
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      g.add(mesh(box(0.05, 0.035, 0.05), GLASS, -0.14 + Math.cos(a) * 0.19, 1.14, -0.14 + Math.sin(a) * 0.19));
+    }
+    g.add(mesh(box(0.04, 0.16, 0.04), DARK, 0.08, 1.17, -0.14), mesh(box(0.22, 0.07, 0.07), DARK, 0.1, 1.27, -0.14), rod(0.018, 0.018, 0.34, DARK, 0.36, 1.28, -0.14));
+    // люк заряжающего, антенна, корзина и дымовые мортирки
+    g.add(mesh(box(0.22, 0.03, 0.2), dark, -0.08, 1.09, 0.2), mesh(cyl(0.008, 0.012, 0.8), DARK, -0.48, 1.45, 0.24));
+    g.add(mesh(box(0.2, 0.17, 0.62), dark, -0.68, 0.94, 0), mesh(box(0.22, 0.03, 0.64), METAL, -0.68, 1.03, 0));
+    for (const s of [-1, 1]) {
+      for (let i = 0; i < 3; i++) g.add(rod(0.03, 0.03, 0.13, DARK, 0.26 - i * 0.09, 1.02, s * 0.48));
+      g.add(mesh(box(0.3, 0.14, 0.02), TEAM[side], -0.14, 0.93, s * 0.46));
+    }
+    return bake(g);
+  });
+  const group = new THREE.Group();
   group.add(hull, turret);
   return { group, hull, turret };
 }
-
 export function mineModel(): { group: THREE.Group; lamp: THREE.Mesh } {
   const group = new THREE.Group();
   const lamp = mesh(ball(0.09), new THREE.MeshBasicMaterial({ color: '#ff2a2a' }), 0, 0.22, 0);

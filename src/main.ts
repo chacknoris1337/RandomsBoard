@@ -1,5 +1,6 @@
 import './style.css';
 import { Overlay, TOUCH, View } from './render/view';
+import { Graphics, loadGraphics, PRESETS, saveGraphics } from './ui/settings';
 import { ABILITIES, ability, AbilityDef, AbilityId, DOMINATION, FLAME, GRENADE, GUN, ModeId, MODES, PIECES, RIFLE, Side, SIZE, WeaponId, WEAPONS } from './sim/config';
 import { Bot, Difficulty } from './sim/bot';
 import { GameEvent, World } from './sim/world';
@@ -306,7 +307,9 @@ addEventListener('blur', () => { firing = { mouse: false, key: false }; keys.cle
 canvas.addEventListener('pointermove', (e) => (pointer = { x: e.clientX, y: e.clientY }));
 
 addEventListener('keydown', (e) => {
-  if (e.ctrlKey || e.metaKey || view.demo) return;
+  if (e.ctrlKey || e.metaKey) return;
+  if (settingsOpen()) return void (e.code === 'Escape' && toggleSettings());
+  if (view.demo) return;
   keys.add(e.code);
   if (!e.repeat) {
     const n = Number(e.key);
@@ -349,6 +352,72 @@ $('follow').onclick = toggleFollow;
 $('follow').classList.add('active');
 // чтобы пробел не «нажимал» кнопку, на которой остался фокус
 addEventListener('click', (e) => (e.target as HTMLElement).closest('button')?.blur());
+
+// ───────────── настройки и полный экран ─────────────
+
+const graphics = loadGraphics(TOUCH);
+/** стояла ли партия на паузе до открытия настроек */
+let pausedBefore = false;
+const settingsOpen = () => $('settings').classList.contains('open');
+
+function paintSettings() {
+  view.setGraphics(graphics);
+  const preset = Object.entries(PRESETS).find(([, p]) => p.resolution === graphics.resolution && p.shadows === graphics.shadows && p.effects === graphics.effects)?.[0];
+  document.querySelectorAll<HTMLElement>('[data-setting]').forEach((row) => {
+    const key = row.dataset.setting!;
+    const value = key === 'preset' ? preset : graphics[key as keyof Graphics];
+    row.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.value === value));
+  });
+}
+
+document.querySelectorAll<HTMLButtonElement>('[data-setting] button').forEach((b) => (b.onclick = () => {
+  const key = b.parentElement!.dataset.setting!, value = b.dataset.value!;
+  Object.assign(graphics, key === 'preset' ? PRESETS[value as keyof typeof PRESETS] : { [key]: value });
+  saveGraphics(graphics);
+  paintSettings();
+}));
+
+function toggleSettings() {
+  const open = !settingsOpen();
+  $('settings').classList.toggle('open', open);
+  if (open) {
+    pausedBefore = paused;
+    paused = true;
+    keys.clear();
+    firing = { mouse: false, key: false };
+    paintFullscreen();
+  } else paused = pausedBefore;
+}
+$('settings-open').onclick = toggleSettings;
+$('home-settings').onclick = toggleSettings;
+$('settings-close').onclick = toggleSettings;
+
+// Safari знает только префиксные имена, а на iPhone полного экрана для страниц нет вовсе
+const doc = document as Document & { webkitFullscreenElement?: Element; webkitExitFullscreen?: () => void };
+const root = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => void };
+const inFullscreen = () => !!(doc.fullscreenElement ?? doc.webkitFullscreenElement);
+
+function paintFullscreen() {
+  $('fullscreen').textContent = inFullscreen() ? '⛶ Выйти из полного экрана' : '⛶ Полный экран';
+}
+
+async function toggleFullscreen() {
+  const note = $('fullscreen-note');
+  note.hidden = true;
+  try {
+    if (inFullscreen()) await (doc.exitFullscreen ? doc.exitFullscreen() : doc.webkitExitFullscreen?.());
+    else if (root.requestFullscreen) await root.requestFullscreen();
+    else if (root.webkitRequestFullscreen) root.webkitRequestFullscreen();
+    else throw new Error('нет полного экрана');
+  } catch {
+    note.textContent = 'Этот браузер не даёт развернуть страницу. На iPhone: «Поделиться» → «На экран „Домой“» — и открывайте игру с ярлыка.';
+    note.hidden = false;
+  }
+  paintFullscreen();
+}
+$('fullscreen').onclick = toggleFullscreen;
+addEventListener('fullscreenchange', paintFullscreen);
+addEventListener('webkitfullscreenchange', paintFullscreen);
 
 // ───────────── меню ─────────────
 
@@ -663,6 +732,7 @@ view.renderer.setAnimationLoop((now) => {
   view.update(world, overlay(), paused ? 0 : dt);
 });
 
+paintSettings();
 showMenu();
 // для отладки и автотестов в браузере
 Object.assign(window, { game: { get world() { return world; }, view } });

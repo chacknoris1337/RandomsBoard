@@ -20,6 +20,9 @@ export interface Spawn { pos: THREE.Vector3; vel?: THREE.Vector3; life: number; 
 export class Particles {
   private free: P[] = [];
   private live: P[] = [];
+  /** настройка «эффекты»: доля создаваемых частиц и потолок живых */
+  density = 1;
+  limit = Infinity;
 
   constructor(scene: THREE.Scene, count = 900) {
     const map = dot();
@@ -32,6 +35,7 @@ export class Particles {
   }
 
   spawn(o: Spawn) {
+    if (this.live.length >= this.limit || Math.random() > this.density) return;
     const p = this.free.pop();
     if (!p) return;
     p.s.position.copy(o.pos);
