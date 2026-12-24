@@ -439,6 +439,8 @@ async function toggleFullscreen() {
   paintFullscreen();
 }
 $('fullscreen').onclick = toggleFullscreen;
+// Android-приложение (WebView) и так на весь экран, а разворачивать оттуда нечего
+if (navigator.userAgent.includes('; wv)')) $('fullscreen').hidden = true;
 addEventListener('fullscreenchange', paintFullscreen);
 addEventListener('webkitfullscreenchange', paintFullscreen);
 

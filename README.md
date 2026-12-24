@@ -76,3 +76,15 @@ npm run build
 ## Приложение для Windows
 
 `npm run build && python3 desktop/build.py` (нужны `pip install ziglang pillow`) собирает `chess-front.html` — вся игра в одном файле — и `ChessFront-Setup.exe`. Установщик копирует игру в `%LOCALAPPDATA%\ChessFront`, создаёт ярлыки на рабочем столе и в меню «Пуск» и открывает игру в отдельном окне Edge или Chrome. Чтобы удалить, уберите ярлыки и эту папку.
+
+## Приложение для Android
+
+`download/ChessFront.apk` — игра одним установочным файлом (Android 7 и новее, интернет не нужен).
+
+1. Скачайте файл на телефон и откройте его.
+2. Android попросит разрешить установку из этого источника — разрешите.
+3. Play Защита может предупредить о неизвестном разработчике: приложение подписано собственным ключом, а не из Google Play.
+
+Пересборка: `npm run build && python3 desktop/build.py && ANDROID_TOOLS=<папка> python3 android/build.py`
+(что положить в папку — в начале `android/build.py`). Ключ подписи `android/release.keystore` в git не хранится:
+с другим ключом обновление не встанет поверх, старое приложение придётся удалить.
