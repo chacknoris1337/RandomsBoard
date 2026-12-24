@@ -116,6 +116,7 @@ function choose(id: AbilityId) {
   if (!world.canUse(0, id)) return say(why(ability(id)));
   if (needsCell(id) || id === 'control') {
     pending = id;
+    if (id === 'control') firstPick();
     // на телефоне панель рации закрывает поле
     radioOpen = false;
     return;
@@ -295,12 +296,12 @@ function aimAlong(v: { x: number; y: number }) {
 let striding = false;
 
 /** джойстик и WASD ведут фигуру: из доступных ходов выбираем самый короткий в нужную сторону */
-function stickMove(right: number, ahead: number) {
+function stickMove(right: number, ahead: number, min = 0.8) {
   const p = world.controlled(0);
   if (!p || Math.hypot(right, ahead) < 0.45) return void (striding = false);
   const dir = view.screenToBoard(right, ahead);
   const len = Math.hypot(dir.x, dir.y);
-  let best: { c: number; r: number } | null = null, top = 0.8;
+  let best: { c: number; r: number } | null = null, top = min;
   for (const m of world.manualMoves(0)) {
     const dx = m.c - p.c, dy = m.r - p.r, d = Math.hypot(dx, dy);
     const score = (dx * dir.x + dy * dir.y) / (d * len) - d * 0.01;
@@ -329,14 +330,130 @@ function autoAim() {
   if (t) { ctl.aimC = t.x; ctl.aimR = t.y; }
 }
 
+// ───────────── клавиши как джойстики телефона: WASD — левый, стрелки и пробел — правый ─────────────
+
+/** целимся мышью, только пока ею пользуются; клавиши стрельбы отбирают прицел */
+let mouseAim = false;
+/** фигура, отмеченная клавишами при выборе «Самоуправления» */
+let pick = 0;
+/** ход по нажатию чуть ждёт вторую клавишу, чтобы диагональ не начиналась с прямого шага */
+const CHORD = 70;
+let chordFrom = 0, chordTried = false;
+
+/** с какого момента держат стрелки */
+let arrowsFrom = 0;
+
+const axis = (minus: string, plus: string) => +keys.has(plus) - +keys.has(minus);
+const wasd = () => ({ x: axis('KeyA', 'KeyD'), y: axis('KeyS', 'KeyW') });
+const arrows = () => ({ x: axis('ArrowLeft', 'ArrowRight'), y: axis('ArrowDown', 'ArrowUp') });
+const nonzero = (v: { x: number; y: number }) => !!(v.x || v.y);
+
+/** у коня восемь ходов не по прямым: клавиша, нажатая первой, — длинная часть буквы «Г» */
+function moveVector() {
+  const v = wasd();
+  if (!v.x || !v.y || world.controlled(0)?.type !== 'n') return v;
+  const first = [...keys].find((k) => k === 'KeyW' || k === 'KeyS' || k === 'KeyA' || k === 'KeyD');
+  return first === 'KeyW' || first === 'KeyS' ? { x: v.x, y: v.y * 2 } : { x: v.x * 2, y: v.y };
+}
+
+/** ход по удерживаемым клавишам */
+function moveByKeys() {
+  const v = moveVector();
+  chordTried = true;
+  // занята нужная «Г» — конь идёт соседней в ту же сторону
+  stickMove(v.x, v.y, world.controlled(0)?.type === 'n' ? 0.75 : 0.8);
+}
+
+function keyMove(now: number) {
+  if (nonzero(wasd())) {
+    chordFrom ||= now;
+    if (striding || now - chordFrom >= CHORD) moveByKeys();
+  } else {
+    chordFrom = 0;
+    chordTried = false;
+    stickMove(stick.x, -stick.y);
+  }
+}
+
+/** стрелки — правый джойстик: целимся в их сторону и стреляем; граната летит дальше, чем дольше держать */
+function arrowStick(now: number): { x: number; y: number } | null {
+  const v = arrows();
+  if (!nonzero(v) || pending || !armed()) return null;
+  const pull = world.control[0]!.weapon === 'grenade' ? AIM_DEAD + (1 - AIM_DEAD) * Math.min(1, (now - arrowsFrom) / 1200) : 1;
+  const len = Math.hypot(v.x, v.y);
+  return { x: (v.x / len) * pull, y: (-v.y / len) * pull };
+}
+
+/** всё, что можно взять под управление */
+const pickable = () => [
+  ...world.army(0).map((p) => ({ id: p.id, c: p.c, r: p.r })),
+  ...world.vehicles(0).map((v) => ({ id: v.id, c: v.x, r: v.y })),
+];
+
+/** сначала отмечаем ту, что ближе всех к врагу */
+function firstPick() {
+  const foes = world.army(1);
+  const gap = (p: { c: number; r: number }) => Math.min(...foes.map((e) => Math.hypot(e.c - p.c, e.r - p.r)));
+  pick = pickable().sort((a, b) => gap(a) - gap(b))[0]?.id ?? 0;
+}
+
+/** перескочить на соседнюю свою фигуру в сторону нажатой клавиши */
+function movePick(right: number, ahead: number) {
+  const all = pickable(), from = all.find((p) => p.id === pick);
+  if (!from) return firstPick();
+  const dir = view.screenToBoard(right, ahead), len = Math.hypot(dir.x, dir.y);
+  let top = Infinity;
+  for (const p of all) {
+    const dx = p.c - from.c, dy = p.r - from.r;
+    const along = (dx * dir.x + dy * dir.y) / len, aside = Math.abs(dx * dir.y - dy * dir.x) / len;
+    const cost = along + aside * 2;
+    if (along > 0.3 && cost < top) { top = cost; pick = p.id; }
+  }
+}
+
+function takePick() {
+  if (!pickable().some((p) => p.id === pick)) return firstPick();
+  if (world.vehicles(0).some((v) => v.id === pick)) return takeRide(pick);
+  const p = world.piece(pick)!;
+  if (world.takeControl(0, p.id)) {
+    say(`Вы управляете: ${PIECES[p.type].name.toLowerCase()}`);
+    pending = null;
+  }
+}
+
+const KEY_DIRS: Record<string, [number, number]> = {
+  KeyW: [0, 1], ArrowUp: [0, 1], KeyS: [0, -1], ArrowDown: [0, -1],
+  KeyA: [-1, 0], ArrowLeft: [-1, 0], KeyD: [1, 0], ArrowRight: [1, 0],
+};
+
 addEventListener('blur', () => { firing = { mouse: false, key: false }; keys.clear(); touches.clear(); aimStick = null; dropStick(); });
-canvas.addEventListener('pointermove', (e) => (pointer = { x: e.clientX, y: e.clientY }));
+canvas.addEventListener('pointermove', (e) => {
+  pointer = { x: e.clientX, y: e.clientY };
+  if (e.pointerType !== 'touch') mouseAim = true;
+});
+canvas.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'touch') mouseAim = true; });
 
 addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey) return;
   if (settingsOpen()) return void (e.code === 'Escape' && toggleSettings());
   if ($('maps').classList.contains('open')) return void (e.code === 'Escape' && closeMaps());
   if (view.demo) return;
+  const dir = KEY_DIRS[e.code];
+  // пока выбираем фигуру, клавиши двигают отметку, а не фигуру и не камеру
+  if (pending === 'control' && running && !paused && (dir || e.code === 'Space' || e.code === 'Enter')) {
+    e.preventDefault();
+    if (dir) movePick(...dir);
+    else if (!e.repeat) takePick();
+    return;
+  }
+  if (e.code.startsWith('Arrow') || e.code === 'Space') {
+    mouseAim = false;
+    if (e.code !== 'Space' && !e.repeat) {
+      if (!nonzero(arrows())) arrowsFrom = performance.now();
+      const ctl = world.control[0];
+      if (running && !paused && ctl && !armed() && !world.drone(0)) say('Чтобы стрелять, дайте фигуре оружие: клавиши 8, 9, 0, -, =');
+    }
+  }
   keys.add(e.code);
   if (!e.repeat) {
     const n = Number(e.key);
@@ -360,7 +477,13 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyX' && world.control[0]) world.release(0);
 });
 addEventListener('keyup', (e) => {
+  // отпустили стрелки — бросаем гранату туда, куда целились
+  const aimed = e.code.startsWith('Arrow') && world.control[0]?.weapon === 'grenade' && !pending && nonzero(arrows());
+  // совсем короткое нажатие тоже должно сделать ход
+  if (e.code.startsWith('Key') && KEY_DIRS[e.code] && keys.has(e.code) && !chordTried && running && !paused && !pending && world.controlled(0) && !world.drone(0)) moveByKeys();
   keys.delete(e.code);
+  if (!nonzero(wasd())) chordTried = false;
+  if (aimed && !nonzero(arrows())) tapFire = 0.1;
   if (e.code === 'Space') firing.key = false;
 });
 
@@ -798,7 +921,7 @@ function hud() {
   if (drone && !pending) {
     text = `🛸 Дрон: ещё ${Math.ceil(drone.left)} с<br>${touchUI ? 'джойстик или тап — лететь' : 'WASD/стрелки или клик — лететь'}<br><button id="boom">💥 Взорвать</button>`;
   } else if (pending) {
-    text = pending === 'control' ? 'Выберите свою фигуру или технику' : pending === 'mine' || isBuilding(pending) ? 'Выберите пустую клетку своей половины' : 'Выберите точку удара';
+    text = pending === 'control' ? (touchUI ? 'Выберите свою фигуру или технику' : 'WASD/стрелки — выбрать, пробел или Enter — взять (или клик)') : pending === 'mine' || isBuilding(pending) ? 'Выберите пустую клетку своей половины' : 'Выберите точку удара';
     // истребитель трудно поймать пальцем — есть и кнопки
     const rides = pending === 'control' ? world.vehicles(0) : [];
     text += '<br>' + rides.map((r) => `<button data-ride="${r.id}">${RIDE_NAMES[r.kind]}</button> `).join('') + '<button id="cancel">Отмена</button>';
@@ -806,13 +929,13 @@ function hud() {
     const ride = world.vehicle(0)!;
     const hp = Math.max(0, Math.ceil((ride.hp / ('kind' in ride ? FIGHTER.hp : TANK.hp)) * 100));
     const how = ctl.vehicle === 'tank'
-      ? (touchUI ? 'Левый джойстик — ехать, правый — башня и огонь' : 'WASD/стрелки — ехать, мышь — прицел, ЛКМ/пробел — огонь')
-      : (touchUI ? 'Левый джойстик — курс, правый — огонь' : 'WASD/стрелки — курс, ЛКМ/пробел — огонь');
+      ? (touchUI ? 'Левый джойстик — ехать, правый — башня и огонь' : 'WASD — ехать, стрелки — башня и огонь, пробел — по ближайшему (или мышь)')
+      : (touchUI ? 'Левый джойстик — курс, правый — огонь' : 'WASD — курс, стрелки или пробел — огонь');
     text = `<b>${RIDE_NAMES[ctl.vehicle]} · ❤ ${hp}%</b><em class="how"><br>${how}</em><br><button id="release">Отпустить${touchUI ? '' : ' (X)'}</button>`;
   } else if (ctl && p) {
     const how = touchUI
       ? (ctl.weapon ? 'Левый джойстик — ход, правый — огонь' : 'Джойстик или тап — ход')
-      : (ctl.weapon ? 'ЛКМ/пробел — огонь, ПКМ или Shift+клик — ход' : 'Клик по зелёной клетке или WASD — ход');
+      : (ctl.weapon ? 'WASD — ход, стрелки — огонь, пробел — по ближайшему (или мышь)' : 'WASD или клик по зелёной клетке — ход');
     const empty = ctl.weapon && ctl.ammo <= 0 ? '<br><b>Нет патронов — ищите жёлтый ящик!</b>' : '';
     text = `<b>🎮 ${PIECES[p.type].name}</b><em class="how"><br>${how}</em>${empty}<br><button id="release">Отпустить${touchUI ? '' : ' (X)'}</button>`;
   } else text = `⏱ ${clock(world.time)} из ${clock(world.rules.timeLimit)}<br>Фигуры: вы ${world.army(0).length} · бот ${world.army(1).length}`;
@@ -836,8 +959,14 @@ function overlay(): Overlay {
   const ride = world.vehicle(0);
   if (ride) o.ride = ride;
   const shooter = ride ? { c: ride.x, r: ride.y } : world.controlled(0);
-  if (ctl && shooter && aimStick && Math.hypot(aimStick.x, aimStick.y) >= AIM_DEAD) o.aim = { x0: shooter.c, y0: shooter.r, x: ctl.aimC, y: ctl.aimR };
+  if (ctl && shooter && (aimStick ? Math.hypot(aimStick.x, aimStick.y) >= AIM_DEAD : nonzero(arrows()) && armed())) o.aim = { x0: shooter.c, y0: shooter.r, x: ctl.aimC, y: ctl.aimR };
   if (!pending && ctl?.weapon === 'grenade') o.cursor = { c: ctl.aimC, r: ctl.aimR, kind: 'grenade', ok: true };
+  if (pending === 'control' && !touchUI) {
+    // жёлтое кольцо на отмеченной фигуре или технике
+    const v = world.vehicles(0).find((q) => q.id === pick);
+    o.selected = pick;
+    o.ride = v;
+  }
   if (pending && needsCell(pending)) {
     const cell = cellAt(pointer.x, pointer.y);
     if (cell && cell.c >= 0 && cell.r >= 0 && cell.c < SIZE && cell.r < SIZE)
@@ -865,8 +994,10 @@ view.renderer.setAnimationLoop((now) => {
     view.update(world, { moves: [], pickOwn: false }, dt * 2);
     return;
   }
-  const right = +(keys.has('KeyD') || keys.has('ArrowRight')) - +(keys.has('KeyA') || keys.has('ArrowLeft'));
-  const ahead = +(keys.has('KeyW') || keys.has('ArrowUp')) - +(keys.has('KeyS') || keys.has('ArrowDown'));
+  const a = wasd(), b = arrows();
+  // стрелки заняты стрельбой, только когда есть кем стрелять
+  const gunner = !!world.control[0] && !world.drone(0);
+  const right = a.x || (gunner ? 0 : b.x), ahead = a.y || (gunner ? 0 : b.y);
   // пока в воздухе дрон, те же клавиши ведут его, а не камеру
   if (world.drone(0)) {
     const d = view.screenToBoard(right || stick.x, ahead || -stick.y);
@@ -876,7 +1007,7 @@ view.renderer.setAnimationLoop((now) => {
     world.steer(0, d.x, d.y);
   } else if (world.control[0]) {
     // своя фигура: джойстик и WASD ведут её, камера едет следом
-    if (running && !paused) stickMove(right || stick.x, ahead || -stick.y);
+    if (running && !paused) keyMove(now);
   } else {
     view.pan(right * move, ahead * move);
     if (running && !paused) view.pan(stick.x * move, -stick.y * move);
@@ -887,16 +1018,20 @@ view.renderer.setAnimationLoop((now) => {
   const ctl = world.control[0];
   if (ctl) {
     // гранату с джойстика бросаем только отпусканием
-    const holding = !!aimStick && ctl.weapon !== 'grenade';
+    const rightStick = aimStick ?? arrowStick(now);
+    const holding = !!rightStick && ctl.weapon !== 'grenade';
     ctl.trigger = !pending && (firing.mouse || firing.key || holding || tapFire > 0);
     tapFire -= dt;
-    if (aimStick) {
-      if (Math.hypot(aimStick.x, aimStick.y) >= AIM_DEAD) aimAlong(aimStick);
+    if (rightStick) {
+      if (Math.hypot(rightStick.x, rightStick.y) >= AIM_DEAD) aimAlong(rightStick);
       else autoAim();
-    } else if (touchUI && ctl.vehicle === 'tank' && tapFire <= 0) {
+    } else if (firing.key) {
+      // пробел — как тап по правому джойстику: по ближайшему врагу
+      autoAim();
+    } else if ((touchUI || !mouseAim) && ctl.vehicle === 'tank' && tapFire <= 0) {
       // пока ведёте танк одним пальцем, башня сама следит за врагом
       autoAim();
-    } else if (!touchUI) {
+    } else if (!touchUI && mouseAim) {
       const aim = view.aim(pointer.x, pointer.y);
       if (aim) { ctl.aimC = aim.c; ctl.aimR = aim.r; }
     }
