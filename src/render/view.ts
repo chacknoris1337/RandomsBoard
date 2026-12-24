@@ -21,6 +21,8 @@ export interface Overlay {
   selected?: number;
   cursor?: { c: number; r: number; kind: 'cell' | 'bomb' | 'carpet' | 'grenade'; ok: boolean };
   pickOwn: boolean;
+  /** линия прицела от управляемой фигуры (сенсорный экран) */
+  aim?: { x0: number; y0: number; x: number; y: number };
 }
 
 interface PieceView { rest: THREE.Mesh; group: THREE.Group; model: THREE.Group; type: string; bar: THREE.Sprite; fill: THREE.Sprite; hp: number; flash: number; shield?: THREE.Mesh }
@@ -54,6 +56,7 @@ export class View {
   private scorches: { mesh: THREE.Mesh; t: number }[] = [];
   private lights: THREE.PointLight[] = [];
   private shake = 0;
+  private aimLine?: THREE.Mesh;
   /** высота нижней панели телефона: центр кадра поднимаем над ней */
   dock = 0;
   private lift = 0;
@@ -640,7 +643,23 @@ export class View {
     });
   }
 
+  private syncAim(aim: Overlay['aim']) {
+    if (!this.aimLine) {
+      if (!aim) return;
+      this.aimLine = new THREE.Mesh(new THREE.BoxGeometry(1, 0.04, 0.14), new THREE.MeshBasicMaterial({ color: '#ff5340', transparent: true, opacity: 0.7, depthTest: false }));
+      this.aimLine.renderOrder = 12;
+      this.scene.add(this.aimLine);
+    }
+    this.aimLine.visible = !!aim;
+    if (!aim) return;
+    const dx = wx(aim.x) - wx(aim.x0), dz = wz(aim.y) - wz(aim.y0);
+    this.aimLine.scale.x = Math.hypot(dx, dz);
+    this.aimLine.position.set(wx(aim.x0) + dx / 2, 0.6, wz(aim.y0) + dz / 2);
+    this.aimLine.rotation.y = -Math.atan2(dz, dx);
+  }
+
   private syncOverlay(world: World, o: Overlay) {
+    this.syncAim(o.aim);
     this.marks(this.moveMarks, o.moves, '#35e07a');
     this.marks(this.ownMarks, o.pickOwn ? world.army(0) : [], '#ffe23d');
     const sel = o.selected !== undefined ? this.pieces.get(o.selected) : undefined;

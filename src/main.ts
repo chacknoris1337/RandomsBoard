@@ -1,6 +1,6 @@
 import './style.css';
 import { Overlay, TOUCH, View } from './render/view';
-import { ABILITIES, ability, AbilityDef, AbilityId, DOMINATION, GRENADE, ModeId, MODES, PIECES, RIFLE, Side, SIZE, WeaponId, WEAPONS } from './sim/config';
+import { ABILITIES, ability, AbilityDef, AbilityId, DOMINATION, FLAME, GRENADE, GUN, ModeId, MODES, PIECES, RIFLE, Side, SIZE, WeaponId, WEAPONS } from './sim/config';
 import { Bot, Difficulty } from './sim/bot';
 import { GameEvent, World } from './sim/world';
 import { play, sound, unlockSound } from './ui/sound';
@@ -28,7 +28,10 @@ let radioOpen = false;
 /** короткий выстрел по тапу на сенсорном экране */
 let tapFire = 0;
 let stick = { x: 0, y: 0 };
-let fireHeld = false;
+/** правый джойстик: отклонение от центра, пока палец на нём */
+let aimStick: { x: number; y: number } | null = null;
+/** сенсорный интерфейс: по устройству или после первого касания */
+let touchUI = TOUCH;
 
 function say(text: string) {
   log.unshift(text);
@@ -80,6 +83,8 @@ function toggleRadio() {
 function arm(id: WeaponId) {
   if (!running || paused || world.over || !world.control[0]) return;
   if (!world.arm(0, id)) return say(`Нужно ${WEAPONS[id].cost} очков`);
+  // недоигранный выстрел не должен сразу бросить новую гранату
+  tapFire = 0;
   play('buy');
   say(`Выдано: ${WEAPONS[id].icon} ${WEAPONS[id].name}`);
 }
@@ -207,34 +212,71 @@ addEventListener('pointercancel', (e) => { touches.delete(e.pointerId); firing.m
 
 // ───────────── джойстик и кнопка огня ─────────────
 
-const knob = $('stick').querySelector('i')!;
-let stickPointer: number | null = null;
-function moveStick(e: PointerEvent) {
-  const box = $('stick').getBoundingClientRect();
-  let x = (e.clientX - box.left) / box.width * 2 - 1, y = (e.clientY - box.top) / box.height * 2 - 1;
-  const k = Math.max(1, Math.hypot(x, y));
-  x /= k;
-  y /= k;
-  stick = { x, y };
-  knob.style.transform = `translate(${x * 38}px, ${y * 38}px)`;
+/** джойстик: отклонение в пределах круга, onEnd получает последнее положение (null — палец «сорвался») */
+function joystick(id: string, onStart: () => void, onMove: (v: { x: number; y: number }) => void, onEnd: (v: { x: number; y: number } | null) => void) {
+  const el = $(id), knob = el.querySelector('i')!;
+  let pointerId: number | null = null, last = { x: 0, y: 0 };
+  const move = (e: PointerEvent) => {
+    const box = el.getBoundingClientRect();
+    let x = (e.clientX - box.left) / box.width * 2 - 1, y = (e.clientY - box.top) / box.height * 2 - 1;
+    const k = Math.max(1, Math.hypot(x, y));
+    x /= k;
+    y /= k;
+    last = { x, y };
+    knob.style.transform = `translate(${x * box.width * 0.32}px, ${y * box.height * 0.32}px)`;
+    onMove(last);
+  };
+  const end = (e: PointerEvent, cancelled: boolean) => {
+    if (e.pointerId !== pointerId) return;
+    pointerId = null;
+    knob.style.transform = '';
+    onEnd(cancelled ? null : last);
+  };
+  el.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    unlockSound();
+    if (pointerId !== null) return;
+    pointerId = e.pointerId;
+    el.setPointerCapture(e.pointerId);
+    onStart();
+    move(e);
+  });
+  el.addEventListener('pointermove', (e) => { if (e.pointerId === pointerId) move(e); });
+  el.addEventListener('pointerup', (e) => end(e, false));
+  el.addEventListener('pointercancel', (e) => end(e, true));
+  el.addEventListener('lostpointercapture', (e) => end(e, true));
 }
-function dropStick() {
-  stickPointer = null;
-  stick = { x: 0, y: 0 };
-  knob.style.transform = '';
-}
-$('stick').addEventListener('pointerdown', (e) => { stickPointer = e.pointerId; $('stick').setPointerCapture(e.pointerId); moveStick(e); });
-$('stick').addEventListener('pointermove', (e) => { if (e.pointerId === stickPointer) moveStick(e); });
-$('stick').addEventListener('pointerup', dropStick);
-$('stick').addEventListener('pointercancel', dropStick);
-$('stick').addEventListener('lostpointercapture', dropStick);
-$('fire').addEventListener('pointerdown', (e) => {
-  e.preventDefault();
-  unlockSound();
-  if (world.drone(0)) world.detonateDrone(0);
-  else { fireHeld = true; $('fire').setPointerCapture(e.pointerId); }
+
+const dropStick = () => (stick = { x: 0, y: 0 });
+joystick('stick', () => {}, (v) => (stick = v), dropStick);
+
+const AIM_DEAD = 0.3;
+joystick('aim', () => {
+  if (world.drone(0)) return void world.detonateDrone(0);
+  if (!armed()) say('Сначала «Самоуправление» → своя фигура → оружие');
+  else aimStick = { x: 0, y: 0 };
+}, (v) => { if (aimStick) aimStick = v; }, (v) => {
+  // граната летит, когда отпустили; короткое нажатие — выстрел по ближайшему
+  if (aimStick && v) {
+    if (Math.hypot(v.x, v.y) < AIM_DEAD) autoAim();
+    else aimAlong(v);
+    tapFire = world.control[0]?.weapon === 'grenade' ? 0.1 : 0.25;
+  }
+  aimStick = null;
 });
-for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) $('fire').addEventListener(type, () => (fireHeld = false));
+addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') touchUI = true; }, true);
+
+/** прицел по направлению джойстика; у гранаты от отклонения зависит дальность */
+function aimAlong(v: { x: number; y: number }) {
+  const ctl = world.control[0], p = world.controlled(0);
+  if (!ctl || !p) return;
+  const dir = view.screenToBoard(v.x, -v.y), len = Math.hypot(dir.x, dir.y), pull = Math.hypot(v.x, v.y);
+  if (!len) return;
+  const reach = ctl.weapon === 'grenade' ? GRENADE.range * Math.min(1, (pull - AIM_DEAD) / (1 - AIM_DEAD) + 0.2)
+    : ctl.weapon === 'flame' ? FLAME.range : ctl.weapon === 'gun' ? GUN.range : RIFLE.range;
+  ctl.aimC = p.c + (dir.x / len) * reach;
+  ctl.aimR = p.r + (dir.y / len) * reach;
+}
 
 /** джойстик ведёт фигуру: из доступных ходов выбираем самый короткий в нужную сторону */
 function stickMove() {
@@ -260,7 +302,7 @@ function autoAim() {
   if (t) { ctl.aimC = t.x; ctl.aimR = t.y; }
 }
 
-addEventListener('blur', () => { firing = { mouse: false, key: false }; keys.clear(); touches.clear(); fireHeld = false; dropStick(); });
+addEventListener('blur', () => { firing = { mouse: false, key: false }; keys.clear(); touches.clear(); aimStick = null; dropStick(); });
 canvas.addEventListener('pointermove', (e) => (pointer = { x: e.clientX, y: e.clientY }));
 
 addEventListener('keydown', (e) => {
@@ -494,26 +536,41 @@ function hud() {
     const w = ctl.weapon;
     $('weapons-head').textContent = !w ? 'Выдайте фигуре оружие' : w === 'flame' ? `${WEAPONS[w].icon} топливо: ${ctl.ammo.toFixed(1)} с` : `${WEAPONS[w].icon} патроны: ${ctl.ammo} / ${WEAPONS[w].ammo}`;
   }
-  document.body.classList.toggle('touch', TOUCH);
-  $('stick').hidden = !running || !(drone || ctl);
-  $('fire').hidden = !running || !(drone || armed());
-  $('fire').textContent = drone ? '💥' : '🔥';
+  document.body.classList.toggle('touch', touchUI);
+  const playing = running && !paused && !world.over;
+  $('stick').hidden = !playing;
+  $('aim').hidden = !playing;
+  if (!playing) { aimStick = null; dropStick(); }
+  $('aim').classList.toggle('off', !(drone || armed()));
+  $('aim').querySelector('i')!.textContent = drone ? '💥' : '🔥';
+  $('aim').querySelector('small')!.textContent = drone ? 'взрыв' : 'огонь';
+
+  const weapon = ctl?.weapon;
+  $('ammo').hidden = !playing || !weapon;
+  if (ctl && weapon) {
+    const full = WEAPONS[weapon].ammo, box = $('ammo');
+    const left = weapon === 'flame' ? `${ctl.ammo.toFixed(1)} с` : `${ctl.ammo} / ${full}`;
+    box.querySelector('b')!.textContent = `${WEAPONS[weapon].icon} ${left}`;
+    box.querySelector('span')!.textContent = ctl.ammo <= 0 ? 'ищите жёлтый ящик' : weapon === 'flame' ? 'топливо' : 'патроны';
+    box.querySelector('u')!.style.width = `${Math.max(0, Math.min(100, (100 * ctl.ammo) / full))}%`;
+    box.classList.toggle('empty', ctl.ammo <= 0);
+  }
   const phone = matchMedia('(max-width: 760px), (pointer: coarse) and (max-height: 600px)').matches;
   view.dock = phone ? $('orders').offsetHeight : 0;
   document.documentElement.style.setProperty('--dock', `${phone ? view.dock + 14 : 16}px`);
 
   let text: string;
   if (drone && !pending) {
-    text = `🛸 Дрон: ещё ${Math.ceil(drone.left)} с<br>${TOUCH ? 'джойстик или тап — лететь' : 'WASD/стрелки или клик — лететь'}<br><button id="boom">💥 Взорвать</button>`;
+    text = `🛸 Дрон: ещё ${Math.ceil(drone.left)} с<br>${touchUI ? 'джойстик или тап — лететь' : 'WASD/стрелки или клик — лететь'}<br><button id="boom">💥 Взорвать</button>`;
   } else if (pending) {
     text = pending === 'control' ? 'Выберите свою фигуру' : pending === 'mine' || pending === 'tent' ? 'Выберите пустую клетку своей половины' : 'Выберите точку удара';
     text += '<br><button id="cancel">Отмена</button>';
   } else if (ctl && p) {
-    const how = TOUCH
-      ? (ctl.weapon ? 'Джойстик — ход, 🔥 или тап — огонь' : 'Джойстик или тап — ход')
+    const how = touchUI
+      ? (ctl.weapon ? 'Левый джойстик — ход, правый — огонь' : 'Джойстик или тап — ход')
       : (ctl.weapon ? 'ЛКМ/пробел — огонь, ПКМ или Shift+клик — ход' : 'Клик по зелёной клетке — ход');
     const empty = ctl.weapon && ctl.ammo <= 0 ? '<br><b>Нет патронов — ищите жёлтый ящик!</b>' : '';
-    text = `🎮 ${PIECES[p.type].name}<br>${how}${empty}<br><button id="release">Отпустить${TOUCH ? '' : ' (X)'}</button>`;
+    text = `🎮 ${PIECES[p.type].name}<br>${how}${empty}<br><button id="release">Отпустить${touchUI ? '' : ' (X)'}</button>`;
   } else text = `⏱ ${clock(world.time)} из ${clock(world.rules.timeLimit)}<br>Фигуры: вы ${world.army(0).length} · бот ${world.army(1).length}`;
   const next = world.respawn(0);
   if (next && !pending) text += `<br>🔄 ${PIECES[next.type].name} вернётся через ${Math.ceil(next.left)} с`;
@@ -531,6 +588,8 @@ function hud() {
 function overlay(): Overlay {
   const o: Overlay = { moves: world.manualMoves(0), selected: world.control[0]?.id, pickOwn: pending === 'control' };
   const ctl = world.control[0];
+  const shooter = world.controlled(0);
+  if (ctl && shooter && aimStick && Math.hypot(aimStick.x, aimStick.y) >= AIM_DEAD) o.aim = { x0: shooter.c, y0: shooter.r, x: ctl.aimC, y: ctl.aimR };
   if (!pending && ctl?.weapon === 'grenade') o.cursor = { c: ctl.aimC, r: ctl.aimR, kind: 'grenade', ok: true };
   if (pending && needsCell(pending)) {
     const cell = cellAt(pointer.x, pointer.y);
@@ -567,17 +626,25 @@ view.renderer.setAnimationLoop((now) => {
     world.steerDrone(0, d.x, d.y);
   } else {
     view.pan(right * move, ahead * move);
-    if (running && !paused) stickMove();
+    if (running && !paused) {
+      // без своей фигуры левый джойстик двигает камеру
+      if (world.control[0]) stickMove();
+      else view.pan(stick.x * move, -stick.y * move);
+    }
   }
   view.rotate((+keys.has('KeyE') - +keys.has('KeyQ')) * dt * 1.8);
-  view.setArmed(armed() && !TOUCH);
+  view.setArmed(armed() && !touchUI);
 
   const ctl = world.control[0];
   if (ctl) {
-    ctl.trigger = !pending && (firing.mouse || firing.key || fireHeld || tapFire > 0);
+    // гранату с джойстика бросаем только отпусканием
+    const holding = !!aimStick && ctl.weapon !== 'grenade';
+    ctl.trigger = !pending && (firing.mouse || firing.key || holding || tapFire > 0);
     tapFire -= dt;
-    if (fireHeld) autoAim();
-    else if (!TOUCH) {
+    if (aimStick) {
+      if (Math.hypot(aimStick.x, aimStick.y) >= AIM_DEAD) aimAlong(aimStick);
+      else autoAim();
+    } else if (!touchUI) {
       const aim = view.aim(pointer.x, pointer.y);
       if (aim) { ctl.aimC = aim.c; ctl.aimR = aim.r; }
     }

@@ -69,10 +69,24 @@ body.menu #demo-tag { display: block; position: absolute; top: 14px; right: 14px
 /* сенсорное управление поверх поля */
 #touch { position: fixed; z-index: 4; left: 0; right: 0; bottom: var(--dock, 16px); display: flex; justify-content: space-between; align-items: flex-end; padding: 0 14px; pointer-events: none; height: 0; }
 #touch > * { pointer-events: auto; touch-action: none; }
-#stick { position: relative; width: 120px; height: 120px; margin-top: -120px; border-radius: 50%; border: 2px solid #ffffff55; background: #0006; }
-#stick i { position: absolute; left: 36px; top: 36px; width: 44px; height: 44px; border-radius: 50%; background: #ffffffaa; }
-#stick[hidden], #fire[hidden] { display: none; }
-#fire { margin-left: auto; margin-top: -84px; width: 84px; height: 84px; border-radius: 50%; font-size: 34px; background: #b02a1ecc; border: 3px solid #ffffff88; }
+.joy { position: relative; width: 124px; height: 124px; margin-top: -124px; border-radius: 50%; border: 2px solid #ffffff55; background: #0006; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.joy i { position: absolute; left: 37px; top: 37px; width: 46px; height: 46px; border-radius: 50%; background: #ffffffaa; display: grid; place-items: center; font-style: normal; font-size: 24px; pointer-events: none; }
+.joy small { position: absolute; left: 0; right: 0; bottom: 8px; text-align: center; font-size: 10px; color: #ffffffaa; pointer-events: none; }
+.joy[hidden] { display: none; }
+#aim { margin-left: auto; border-color: #ff8a7acc; background: #b02a1e66; }
+#aim i { background: #b02a1ee6; border: 2px solid #ffffff99; }
+#aim.off { opacity: 0.4; }
+
+/* патроны: всегда на виду, пока у фигуры есть оружие */
+#ammo { position: fixed; z-index: 5; bottom: 16px; left: calc(50% + 150px); transform: translateX(-50%); min-width: 124px; padding: 6px 12px 10px; border-radius: 12px; background: #1a202ce6; border: 2px solid #ffd24a88; text-align: center; pointer-events: none; overflow: hidden; }
+#ammo[hidden] { display: none; }
+#ammo b { display: block; font-size: 24px; line-height: 1.1; color: #ffd24a; white-space: nowrap; }
+#ammo span { font-size: 10px; color: #9aa5b8; }
+#ammo u { position: absolute; left: 0; bottom: 0; height: 5px; background: #ffd24a; }
+#ammo.empty { border-color: #ff5340; }
+#ammo.empty b { color: #ff5340; }
+body.menu #ammo { display: none; }
+body.touch #ammo { left: auto; right: 14px; transform: none; bottom: calc(var(--dock, 16px) + 134px); }
 body:not(.touch) #touch, body.menu #touch { display: none; }
 
 /* телефоны: поле на весь экран, интерфейс поверх него */
@@ -118,7 +132,8 @@ body:not(.touch) #touch, body.menu #touch { display: none; }
   .ability b { display: none; }
   .ability > span { font-size: 16px; }
   body:not(.menu) #status { align-self: center; max-width: 46%; text-align: center; }
-  #stick { width: 104px; height: 104px; margin-top: -104px; }
-  #stick i { left: 28px; top: 28px; }
-  #fire { width: 70px; height: 70px; margin-top: -70px; }
+  .joy { width: 104px; height: 104px; margin-top: -104px; }
+  .joy i { left: 29px; top: 29px; width: 42px; height: 42px; }
+  body.touch #ammo { bottom: calc(var(--dock, 16px) + 112px); padding: 3px 8px 8px; }
+  #ammo b { font-size: 18px; }
 }
