@@ -295,6 +295,20 @@ for (const id of ['fighter', 'bomb', 'carpet'] as const) { // авиация
   assert.ok(!near.alive, 'взрыв о фигуру на пути');
   assert.equal(w.shells.length, 0);
 }
+{ // ладья при удержании бежит по клеткам, взятие останавливает бег
+  const w = empty(); kings(w);
+  const rook = put(w, 'r', 0, 10, 5);
+  put(w, 'p', 1, 10, 12);
+  w.points[0] = 1000;
+  assert.ok(w.takeControl(0, rook.id));
+  let steps = 0;
+  for (let i = 0; i < 30 && rook.r < 12; i++) {
+    if (w.manualMove(0, 10, rook.r + 1, steps ? 'run' : 'first')) steps++;
+    run(w, 0.05);
+  }
+  assert.equal(rook.r, 12, 'за полторы секунды — семь клеток');
+  assert.ok(rook.wait > 0.4, 'после взятия передышка');
+}
 { // палатка выпускает солдат, солдат ходит во все стороны и стреляет
   const w = empty(); kings(w);
   w.points[0] = 1000;

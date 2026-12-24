@@ -1007,7 +1007,7 @@ export class View {
         offset.setLength(Math.min(offset.length(), this.camera.aspect < 0.8 ? 40 : 26));
       }
       // за самолётом камера поспевает быстрее
-      this.controls.target.lerp(goal, 1 - Math.exp(-dt * 10));
+      this.controls.target.lerp(goal, 1 - Math.exp(-dt * 16));
       this.camera.position.copy(this.controls.target).add(offset);
     } else this.followed = null;
     // пока чем-то управляете, палец или мышь мимо кнопок не должны крутить камеру (для поворота — Q и E)

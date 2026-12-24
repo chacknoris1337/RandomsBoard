@@ -290,11 +290,14 @@ function aimAlong(v: { x: number; y: number }) {
   ctl.aimR = p.r + (dir.y / len) * reach;
 }
 
-/** джойстик ведёт фигуру: из доступных ходов выбираем самый короткий в нужную сторону */
-function stickMove() {
+/** джойстик или клавиши всё ещё держат с прошлого шага */
+let striding = false;
+
+/** джойстик и WASD ведут фигуру: из доступных ходов выбираем самый короткий в нужную сторону */
+function stickMove(right: number, ahead: number) {
   const p = world.controlled(0);
-  if (!p || Math.hypot(stick.x, stick.y) < 0.45) return;
-  const dir = view.screenToBoard(stick.x, -stick.y);
+  if (!p || Math.hypot(right, ahead) < 0.45) return void (striding = false);
+  const dir = view.screenToBoard(right, ahead);
   const len = Math.hypot(dir.x, dir.y);
   let best: { c: number; r: number } | null = null, top = 0.8;
   for (const m of world.manualMoves(0)) {
@@ -302,7 +305,7 @@ function stickMove() {
     const score = (dx * dir.x + dy * dir.y) / (d * len) - d * 0.01;
     if (score > top) { top = score; best = m; }
   }
-  if (best) world.manualMove(0, best.c, best.r);
+  if (best && world.manualMove(0, best.c, best.r, striding ? 'run' : 'first')) striding = true;
 }
 
 /** кнопка огня сама наводится на ближайшего врага */
@@ -791,7 +794,7 @@ function hud() {
   } else if (ctl && p) {
     const how = touchUI
       ? (ctl.weapon ? 'Левый джойстик — ход, правый — огонь' : 'Джойстик или тап — ход')
-      : (ctl.weapon ? 'ЛКМ/пробел — огонь, ПКМ или Shift+клик — ход' : 'Клик по зелёной клетке — ход');
+      : (ctl.weapon ? 'ЛКМ/пробел — огонь, ПКМ или Shift+клик — ход' : 'Клик по зелёной клетке или WASD — ход');
     const empty = ctl.weapon && ctl.ammo <= 0 ? '<br><b>Нет патронов — ищите жёлтый ящик!</b>' : '';
     text = `<b>🎮 ${PIECES[p.type].name}</b><em class="how"><br>${how}</em>${empty}<br><button id="release">Отпустить${touchUI ? '' : ' (X)'}</button>`;
   } else text = `⏱ ${clock(world.time)} из ${clock(world.rules.timeLimit)}<br>Фигуры: вы ${world.army(0).length} · бот ${world.army(1).length}`;
@@ -853,13 +856,12 @@ view.renderer.setAnimationLoop((now) => {
   } else if (world.control[0]?.vehicle) {
     const d = view.screenToBoard(right || stick.x, ahead || -stick.y);
     world.steer(0, d.x, d.y);
+  } else if (world.control[0]) {
+    // своя фигура: джойстик и WASD ведут её, камера едет следом
+    if (running && !paused) stickMove(right || stick.x, ahead || -stick.y);
   } else {
     view.pan(right * move, ahead * move);
-    if (running && !paused) {
-      // без своей фигуры левый джойстик двигает камеру
-      if (world.control[0]) stickMove();
-      else view.pan(stick.x * move, -stick.y * move);
-    }
+    if (running && !paused) view.pan(stick.x * move, -stick.y * move);
   }
   view.rotate((+keys.has('KeyE') - +keys.has('KeyQ')) * dt * 1.8);
   view.setArmed(armed() && !touchUI);

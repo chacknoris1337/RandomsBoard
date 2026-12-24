@@ -86,6 +86,8 @@ export const TENT = { hp: 300, life: 48, every: 8, maxSoldiers: 6, meleeRange: 1
 export const CRATES = { count: 4, every: 10 };
 export const MANUAL_COOLDOWN = 0.55;
 export const MOVE_TIME = 0.32;
+/** бег ладьи, слона и ферзя при удержании: пауза перед повтором и время на клетку, секунды */
+export const RUN = { delay: 0.24, step: 0.12 };
 
 export const GUN = { rate: 0.12, speed: 34, range: 15, damage: 9, spread: 0.025 };
 export const FLAME = { range: 5.5, angle: 0.4, dps: 70 };

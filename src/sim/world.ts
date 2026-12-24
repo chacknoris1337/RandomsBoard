@@ -1,7 +1,7 @@
 /** Вся игра в реальном времени без графики: update(dt) двигает мир и складывает события. */
 import {
   ability, AbilityId, BOMB, CARPET, CRATES, GRENADE, RIFLE, ROCKET, SOLDIER, TENT, WeaponId, WEAPONS, FIGHTER, FLAME, GUN, KING_HIT, MANUAL_COOLDOWN,
-  KING_SHIELD, MINE, MOVE_TIME, DRONE, ROCKS, RESPAWN, REVIVE_SHIELD, TANK, PIECES, DOMINATION, MODES, ModeId, PAWN_ROW, SAPPER, setBoard, START_COL, PieceType, POINTS, Side, SIZE,
+  KING_SHIELD, MINE, MOVE_TIME, DRONE, ROCKS, RESPAWN, REVIVE_SHIELD, TANK, PIECES, RUN, DOMINATION, MODES, ModeId, PAWN_ROW, SAPPER, setBoard, START_COL, PieceType, POINTS, Side, SIZE,
 } from './config';
 import { MapId, mapAllowed, MAPS } from './maps';
 import { attacked, forward, Grid, idx, inside, isRock, Move, movesOf, Unit } from './moves';
@@ -18,6 +18,8 @@ export interface Piece extends Unit {
   /** солдат: секунд до следующего выстрела */
   shoot: number;
   fromC: number;
+  /** время на текущий ход, если фигура бежит по клеткам (иначе MOVE_TIME) */
+  glide?: number;
   fromR: number;
   /** прогресс анимации хода 0..1 */
   t: number;
@@ -351,7 +353,8 @@ export class World {
   }
   /** положение с учётом анимации хода */
   pos(p: Piece) {
-    const k = p.t * p.t * (3 - 2 * p.t);
+    // бегущая фигура не притормаживает на каждой клетке
+    const k = p.glide ? p.t : p.t * p.t * (3 - 2 * p.t);
     return { x: p.fromC + (p.c - p.fromC) * k, y: p.fromR + (p.r - p.fromR) * k };
   }
 
@@ -363,7 +366,7 @@ export class World {
 
   // ───────────── ходы ─────────────
 
-  movePiece(p: Piece, m: Move): boolean {
+  movePiece(p: Piece, m: Move, scores = true): boolean {
     if (this.over || !p.alive) return false;
     let { c, r, capture } = m;
     const startC = p.c, startR = p.r;
@@ -396,8 +399,9 @@ export class World {
     p.c = c;
     p.r = r;
     p.t = 0;
+    p.glide = undefined;
     this.grid[idx(c, r)] = p;
-    if (!capture) this.award(p.side, POINTS.move);
+    if (!capture && scores) this.award(p.side, POINTS.move);
     if (p.type === 'p' && r === (forward(p.side) > 0 ? SIZE - 1 : 0)) {
       p.type = 'q';
       p.hp = p.maxHp = PIECES.q.hp;
@@ -822,13 +826,21 @@ export class World {
     return p ? movesOf(this.grid, p) : [];
   }
 
-  manualMove(side: Side, c: number, r: number): boolean {
+  /**
+   * held — ход сделан джойстиком или клавишей: 'first' — первый шаг, 'run' — их всё ещё держат.
+   * Дальнобойные фигуры тогда бегут по клеткам; после взятия — обычная передышка.
+   */
+  manualMove(side: Side, c: number, r: number, held?: 'first' | 'run'): boolean {
     const p = this.controlled(side);
     if (!p || p.wait > 0) return false;
     const m = this.manualMoves(side).find((m) => m.c === c && m.r === r);
     if (!m) return false;
-    if (!this.movePiece(p, m)) return false;
-    p.wait = p.rest = MANUAL_COOLDOWN * (p.type === 'p' ? 1.3 : 1);
+    const runner = !!held && 'brq'.includes(p.type);
+    const enemy = !!this.at(c, r);
+    // очки за ходы на бегу не копятся
+    if (!this.movePiece(p, m, !(runner && held === 'run'))) return false;
+    if (runner) p.glide = RUN.step;
+    p.wait = p.rest = runner && !enemy ? (held === 'run' ? RUN.step : RUN.delay) : MANUAL_COOLDOWN * (p.type === 'p' ? 1.3 : 1);
     return true;
   }
 
@@ -887,7 +899,7 @@ export class World {
         this.cooldowns[side][key] = Math.max(0, this.cooldowns[side][key]! - dt);
 
     for (const p of this.pieces) {
-      if (p.t < 1) p.t = Math.min(1, p.t + dt / MOVE_TIME);
+      if (p.t < 1) p.t = Math.min(1, p.t + dt / (p.glide ?? MOVE_TIME));
       p.shield = Math.max(0, p.shield - dt);
     }
     this.updateControl(dt);
