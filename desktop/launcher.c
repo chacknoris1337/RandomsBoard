@@ -1,4 +1,4 @@
-/* «Шахматный фронт» для Windows: ставит игру как приложение и открывает её в отдельном окне
+/* «Шахматы: Боевое обновление» для Windows: ставит игру как приложение и открывает её в отдельном окне
  * через Edge (или Chrome). Сама игра — HTML, вшитый в этот exe. Интернет не нужен. */
 #define COBJMACROS
 #include <windows.h>
@@ -8,7 +8,11 @@
 #include <stdio.h>
 #include <wchar.h>
 
-#define TITLE L"Шахматный фронт"
+#define TITLE L"Шахматы: Боевое обновление"
+/* в именах файлов двоеточие запрещено */
+#define SHORTCUT L"Шахматы - Боевое обновление"
+/* ярлыки под прежним названием убираем при переустановке */
+#define OLD_SHORTCUT L"Шахматный фронт"
 #define LEN 1024
 
 static void fail(const wchar_t *text) { MessageBoxW(NULL, text, TITLE, MB_ICONERROR); }
@@ -39,7 +43,9 @@ static int shortcut(const KNOWNFOLDERID *where, const wchar_t *target, const wch
     IPersistFile *file = NULL;
     int ok = 0;
     if (!folder(where, base)) return 0;
-    _snwprintf(link, LEN - 1, L"%ls\\%ls.lnk", base, TITLE);
+    _snwprintf(link, LEN - 1, L"%ls\\%ls.lnk", base, OLD_SHORTCUT); link[LEN - 1] = 0;
+    DeleteFileW(link);
+    _snwprintf(link, LEN - 1, L"%ls\\%ls.lnk", base, SHORTCUT);
     link[LEN - 1] = 0;
     if (FAILED(CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **)&shell))) return 0;
     IShellLinkW_SetPath(shell, target);
@@ -90,7 +96,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prev, PWSTR cmd, int show) {
 
     if (_wcsicmp(self, app) != 0) {
         int answer = MessageBoxW(NULL,
-            L"Установить «Шахматный фронт» на этот компьютер?\n\n"
+            L"Установить «Шахматы: Боевое обновление» на этот компьютер?\n\n"
             L"Да — установить: ярлык появится на рабочем столе и в меню «Пуск».\n"
             L"Нет — просто поиграть без ярлыков.",
             TITLE, MB_YESNOCANCEL | MB_ICONQUESTION);

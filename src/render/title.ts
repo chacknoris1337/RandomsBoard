@@ -15,16 +15,18 @@ export function titleBackdrop(): { mesh: THREE.Mesh; fit: (camera: THREE.Perspec
   const c = el.getContext('2d')!;
   c.textAlign = 'center';
   c.textBaseline = 'middle';
-  c.fillStyle = '#ffd24a';
-  c.shadowColor = '#ffb020';
-  c.shadowBlur = 40;
-  c.font = '900 220px system-ui, sans-serif';
-  c.fillText('ШАХМАТНЫЙ', 768, 210, 1450);
-  c.fillText('♞ ФРОНТ ♞', 768, 440, 1450);
+  // цветом чуть светлее фона: название читается, но не спорит с полем
+  c.fillStyle = '#2b3449';
+  c.font = '900 270px system-ui, sans-serif';
+  c.fillText('ШАХМАТЫ', 768, 180, 1480);
+  c.font = '900 130px system-ui, sans-serif';
+  c.fillText('БОЕВОЕ ОБНОВЛЕНИЕ', 768, 390, 1480);
+  c.font = '700 70px system-ui, sans-serif';
+  c.fillText('♞ CHESS: COMBAT UPDATE ♞', 768, 525, 1480);
   const map = new THREE.CanvasTexture(el);
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = 4;
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, el.height / el.width), new THREE.MeshBasicMaterial({ map, transparent: true, opacity: 0.8, depthWrite: false }));
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, el.height / el.width), new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false }));
   mesh.position.z = -DEPTH;
   mesh.renderOrder = -1;
   mesh.frustumCulled = false;

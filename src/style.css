@@ -257,5 +257,9 @@ button:active:not(:disabled) { transform: scale(.95); }
 #curtain.on { visibility: visible; opacity: 1; transition-duration: .25s; }
 #curtain span { font-size: 84px; line-height: 1; color: #ffd24a; transform: scale(.6) rotate(-25deg); transition: transform .5s cubic-bezier(.2, 1.4, .4, 1); }
 #curtain.on span { transform: none; }
+#curtain { padding: 16px; }
+#curtain small { font-size: 13px; color: #9aa5b8; letter-spacing: .2em; text-transform: uppercase; }
+.home-inner h1 small { display: block; font-size: .5em; color: #ffd24a; }
+.home-inner h1 em { display: block; margin-top: 4px; font-size: 13px; font-style: normal; font-weight: 500; color: #9aa5b8; letter-spacing: .2em; }
 #curtain b { font-size: 24px; text-transform: uppercase; letter-spacing: .12em; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
