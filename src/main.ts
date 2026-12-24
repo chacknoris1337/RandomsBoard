@@ -3,7 +3,7 @@ import { Overlay, TOUCH, View } from './render/view';
 import { MapId, mapAllowed, MAPS } from './sim/maps';
 import { Graphics, loadGraphics, PRESETS, saveGraphics } from './ui/settings';
 import { ABILITIES, ability, AbilityDef, AbilityId, DOMINATION, FIGHTER, FLAME, GRENADE, GUN, ModeId, MODES, PIECES, RIFLE, ROCKET, Side, SIZE, TANK, WeaponId, WEAPONS } from './sim/config';
-import { Bot, Difficulty } from './sim/bot';
+import { Bot, DIFFICULTIES, Difficulty } from './sim/bot';
 import { GameEvent, World } from './sim/world';
 import { play, sound, unlockSound } from './ui/sound';
 
@@ -375,14 +375,19 @@ addEventListener('click', (e) => (e.target as HTMLElement).closest('button')?.bl
 // ───────────── настройки и полный экран ─────────────
 
 const graphics = loadGraphics(TOUCH);
-const LEVEL_NAMES = { easy: 'лёгкий', normal: 'средний', hard: 'сложный' };
+const LEVEL_NAMES: Record<Difficulty, string> = { innocent: 'невинный', easy: 'лёгкий', normal: 'средний', hard: 'сложный', impossible: 'невозможный' };
 /** стояла ли партия на паузе до открытия настроек */
 let pausedBefore = false;
 const settingsOpen = () => $('settings').classList.contains('open');
 
 function paintSettings() {
   view.setGraphics(graphics);
-  $('level-name').textContent = LEVEL_NAMES[graphics.level];
+  // в сохранённых настройках мог остаться незнакомый уровень
+  if (!DIFFICULTIES.includes(graphics.level)) graphics.level = 'normal';
+  const name = LEVEL_NAMES[graphics.level];
+  $('level-name').textContent = name;
+  $('level-value').textContent = name[0].toUpperCase() + name.slice(1);
+  $<HTMLInputElement>('level').value = String(DIFFICULTIES.indexOf(graphics.level));
   const preset = Object.entries(PRESETS).find(([, p]) => p.resolution === graphics.resolution && p.shadows === graphics.shadows && p.effects === graphics.effects)?.[0];
   document.querySelectorAll<HTMLElement>('[data-setting]').forEach((row) => {
     const key = row.dataset.setting!;
@@ -393,11 +398,18 @@ function paintSettings() {
 
 document.querySelectorAll<HTMLButtonElement>('[data-setting] button').forEach((b) => (b.onclick = () => {
   const key = b.parentElement!.dataset.setting!, value = b.dataset.value!;
-  if (key === 'level' && running && value !== graphics.level) $('level-later').hidden = false;
   Object.assign(graphics, key === 'preset' ? PRESETS[value as keyof typeof PRESETS] : { [key]: value });
   saveGraphics(graphics);
   paintSettings();
 }));
+
+$<HTMLInputElement>('level').oninput = (e) => {
+  const level = DIFFICULTIES[+(e.target as HTMLInputElement).value];
+  if (running && level !== graphics.level) $('level-later').hidden = false;
+  graphics.level = level;
+  saveGraphics(graphics);
+  paintSettings();
+};
 
 function toggleSettings() {
   const open = !settingsOpen();

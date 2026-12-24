@@ -121,23 +121,34 @@ body:not(.touch) #touch, body.menu #touch { display: none; }
 }
 .ability b i { font-style: normal; }
 
-/* телефон горизонтально: высоты мало — приказы в одну строку, без подписей */
+/* телефон горизонтально: джойстики по нижним углам, приказы крупно между ними */
 @media (pointer: coarse) and (max-height: 500px) {
-  body:not(.menu) #top { grid-template-columns: 1fr auto; padding-top: 2px; padding-bottom: 2px; }
-  .money b { display: inline; font-size: 18px; margin-right: 6px; }
-  body:not(.menu) #orders { flex-direction: row; justify-content: center; align-items: stretch; }
-  .panel { padding: 2px 4px; }
-  .panel-head { font-size: 10px; margin: 0; }
-  #abilities, .panel .grid { grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: 50px; }
-  #weapon-items { grid-template-columns: none !important; }
-  .ability { min-height: 40px; }
-  .ability b { display: none; }
-  .ability > span { font-size: 16px; }
-  body:not(.menu) #status { align-self: center; max-width: 46%; text-align: center; }
-  .joy { width: 104px; height: 104px; margin-top: -104px; }
-  .joy i { left: 29px; top: 29px; width: 42px; height: 42px; }
-  body.touch #ammo { bottom: calc(var(--dock, 16px) + 112px); padding: 3px 8px 8px; }
-  #ammo b { font-size: 18px; }
+  body:not(.menu) #top { grid-template-columns: 1fr auto; padding-top: 3px; padding-bottom: 3px; }
+  .money b { display: inline; font-size: 26px; margin-right: 6px; }
+  .money span { font-size: 12px; }
+  .king { font-size: 13px; }
+  .king div { height: 9px; }
+  .zones { font-size: 14px; }
+  body:not(.menu) #tools { gap: 6px; }
+  #tools button { min-width: 50px; min-height: 42px; font-size: 19px; }
+  body:not(.menu) #status { align-self: flex-start; margin: 2px 8px; max-width: 70%; font-size: 13px; display: flex; align-items: center; gap: 10px; }
+  #status br, #status .how { display: none; }
+  #status button { margin: 0; }
+  body:not(.menu) #orders { align-self: center; width: calc(100% - 300px - env(safe-area-inset-left) - env(safe-area-inset-right)); background: none; padding: 0 0 calc(4px + env(safe-area-inset-bottom)); max-height: 60%; }
+  .panel { background: #1a202cd9; padding: 2px; }
+  .panel-head { display: none; }
+  .ability { min-height: 56px; font-size: 11px; background-color: #2a3344e8; }
+  .ability > span { font-size: 25px; }
+  .ability em { font-size: 14px; line-height: 1.15; }
+  .ability b { line-height: 1.15; }
+  #weapon-items .ability { min-height: 48px; flex-direction: row; gap: 5px; font-size: 13px; }
+  #weapon-items .ability b { display: none; }
+  body.touch #touch { bottom: calc(10px + env(safe-area-inset-bottom)); padding: 0 calc(10px + env(safe-area-inset-right)) 0 calc(10px + env(safe-area-inset-left)); }
+  .joy { width: 132px; height: 132px; margin-top: -132px; }
+  .joy i { left: 39px; top: 39px; width: 50px; height: 50px; font-size: 26px; }
+  body.touch #ammo { right: calc(14px + env(safe-area-inset-right)); bottom: calc(148px + env(safe-area-inset-bottom)); padding: 4px 8px 9px; }
+  #ammo b { font-size: 24px; }
+  #banner { top: 108px; font-size: 24px; }
 }
 
 /* окно настроек — поверх меню и партии */
@@ -145,6 +156,9 @@ body:not(.touch) #touch, body.menu #touch { display: none; }
 #settings.open { display: flex; }
 #settings .card { margin: auto; width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 10px; padding: 18px; border-radius: 14px; background: #1a202c; border: 1px solid #ffffff22; }
 #settings h2 { font-size: 22px; }
+#level { width: 100%; height: 34px; accent-color: #ffd24a; cursor: pointer; touch-action: none; }
+#level-value { color: #ffd24a; font-size: 14px; }
+.range-ends { display: flex; justify-content: space-between; font-size: 11px; color: #9aa5b8; }
 .setting label { display: block; font-size: 12px; color: #9aa5b8; margin-bottom: 3px; }
 .seg { display: flex; gap: 4px; }
 .seg button { flex: 1; min-width: 0; min-height: 38px; padding: 6px 4px; font-size: 13px; }
@@ -155,6 +169,7 @@ body:not(.touch) #touch, body.menu #touch { display: none; }
   #settings .card { max-width: 720px; display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; padding: 10px 14px; }
   #settings h2, #fullscreen-note { grid-column: 1 / -1; font-size: 16px; }
   #level-later { grid-column: 1 / -1; }
+  #level { height: 22px; }
   #fullscreen-note { font-size: 11px; }
   .seg button, #fullscreen, #settings-close { min-height: 32px; }
 }

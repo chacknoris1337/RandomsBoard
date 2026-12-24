@@ -5,18 +5,24 @@ import { distField } from './path';
 import { pathRisk } from './auto';
 import type { Piece, World } from './world';
 
-export type Difficulty = 'easy' | 'normal' | 'hard';
+/** по возрастанию — в этом порядке стоят на ползунке */
+export const DIFFICULTIES = ['innocent', 'easy', 'normal', 'hard', 'impossible'] as const;
+export type Difficulty = (typeof DIFFICULTIES)[number];
 /** think — пауза между приказами, step — между ходами, fire — доля времени под огнём, income — множитель очков */
 const LEVEL = {
+  innocent: { think: 8, step: 4, aimError: 6, save: 0, fire: 0.15, income: 0.25 },
   easy: { think: 2.4, step: 1.5, aimError: 2.2, save: 0.5, fire: 1, income: 1 },
   normal: { think: 1.2, step: 0.9, aimError: 1.1, save: 0.8, fire: 1, income: 1 },
   hard: { think: 0.6, step: 0.55, aimError: 0.4, save: 1, fire: 1, income: 1 },
+  impossible: { think: 0.25, step: 0.35, aimError: 0, save: 1, fire: 1, income: 2.5 },
 };
 /** на телефоне игрок управляется медленнее — бот тоже сбавляет */
 const PHONE: typeof LEVEL = {
+  innocent: { think: 12, step: 5, aimError: 7, save: 0, fire: 0.1, income: 0.15 },
   easy: { think: 6, step: 3, aimError: 4.5, save: 0.2, fire: 0.3, income: 0.4 },
   normal: { think: 3, step: 1.9, aimError: 2.8, save: 0.45, fire: 0.55, income: 0.65 },
   hard: { think: 1.4, step: 1.1, aimError: 1.4, save: 0.75, fire: 0.85, income: 0.85 },
+  impossible: { think: 0.3, step: 0.4, aimError: 0.1, save: 1, fire: 1, income: 2.2 },
 };
 
 export class Bot {
@@ -27,7 +33,7 @@ export class Bot {
   private droneThink = 0;
   private weaponWish: WeaponId = 'rifle';
   private cfg: (typeof LEVEL)['easy'];
-  constructor(private world: World, public side: Side = 1, level: Difficulty = 'normal', private phone = false) {
+  constructor(private world: World, public side: Side = 1, level: Difficulty = 'normal', phone = false) {
     this.cfg = (phone ? PHONE : LEVEL)[level];
     world.income[side] = this.cfg.income;
     this.wish = this.nextWish();
@@ -35,8 +41,8 @@ export class Bot {
 
   private nextWish(): AbilityId {
     let pool: AbilityId[] = ['control', 'control', 'control', 'mine', 'mine', 'bomb', 'bomb', 'fighter', 'carpet', 'reserve', 'tank', 'tank', 'drone', 'drone', 'tent', 'tent'];
-    // самые разрушительные удары телефонный бот на лёгком не заказывает
-    if (this.phone && this.cfg.income < 0.5) pool = pool.filter((id) => id !== 'carpet' && id !== 'fighter');
+    // самые разрушительные удары слабый бот не заказывает
+    if (this.cfg.income < 0.5) pool = pool.filter((id) => id !== 'carpet' && id !== 'fighter');
     return pool[Math.floor(this.world.random() * pool.length)];
   }
 

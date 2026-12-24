@@ -389,6 +389,20 @@ for (const mode of ['classic', 'sapper', 'domination'] as const) {
 // бот против бота
 const used = new Set<string>();
 const durations: number[] = [];
+{ // крайние уровни: «невозможный» обыгрывает «невинного»
+  for (let game = 0; game < 3; game++) {
+    seed = game * 311 + 7;
+    const w = new World(rng);
+    const bots = [new Bot(w, 0, 'innocent'), new Bot(w, 1, 'impossible')];
+    while (!w.over && w.time < 900) {
+      for (const b of bots) b.update(1 / 30);
+      w.update(1 / 30);
+      w.events.length = 0;
+    }
+    assert.equal(w.over?.winner, 1, 'невозможный должен побеждать');
+    console.log('невозможный против невинного', Math.round(w.time) + 'с');
+  }
+}
 for (const level of ['easy', 'normal', 'hard'] as Difficulty[]) {
   const results: string[] = [];
   for (let game = 0; game < 4; game++) {

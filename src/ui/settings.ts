@@ -1,3 +1,5 @@
+import type { Difficulty } from '../sim/bot';
+
 /** Настройки игры и графики: живут в localStorage, применяются сразу. */
 export interface Graphics {
   resolution: 'low' | 'mid' | 'high';
@@ -6,7 +8,7 @@ export interface Graphics {
   shake: 'on' | 'off';
   board: 'auto' | 'wood' | 'gray';
   /** сложность бота */
-  level: 'easy' | 'normal' | 'hard';
+  level: Difficulty;
 }
 
 export const PRESETS = {

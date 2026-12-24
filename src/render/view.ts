@@ -1000,12 +1000,16 @@ export class View {
       const offset = this.camera.position.clone().sub(this.controls.target);
       if (this.followed !== p.id) {
         this.followed = p.id;
+        // встаём строго за спину: вперёд на джойстике = вперёд по полю
+        offset.set(0, offset.y, Math.hypot(offset.x, offset.z));
         offset.setLength(Math.min(offset.length(), this.camera.aspect < 0.8 ? 40 : 26));
       }
       // за самолётом камера поспевает быстрее
       this.controls.target.lerp(goal, 1 - Math.exp(-dt * ('kind' in p ? 10 : 4)));
       this.camera.position.copy(this.controls.target).add(offset);
     } else this.followed = null;
+    // пока чем-то управляете, палец или мышь мимо кнопок не должны крутить камеру (для поворота — Q и E)
+    this.controls.enableRotate = !(world.control[0] || world.drone(0));
     if (this.demo) this.orbit();
     else this.controls.update();
 
