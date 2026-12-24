@@ -1,7 +1,7 @@
 /** Рисует World: каждый кадр синхронизирует сцену с симуляцией и проигрывает эффекты событий. */
 import * as THREE from 'three';
 import { Cinema } from './cinema';
-import { skyTexture, titleBackdrop } from './sky';
+import { titleBackdrop } from './title';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { BOMB, CARPET, DRONE, FIGHTER, FLAME, GRENADE, PAWN_ROW, Side, SIZE, TANK, TENT } from '../sim/config';
 import type { Move } from '../sim/moves';
@@ -100,7 +100,8 @@ export class View {
 
   private liftView() {
     const { clientWidth: w, clientHeight: h } = this.renderer.domElement;
-    this.lift += (this.dock / 2 - this.lift) * 0.12;
+    // при слежении то, чем управляют, стоит ровно в центре экрана; иначе поле приподнято над кнопками
+    this.lift += ((this.followed === null ? this.dock / 2 : 0) - this.lift) * 0.12;
     if (this.lift > 0.5) this.camera.setViewOffset(w, h, 0, this.lift, w, h);
     else if (this.camera.view?.enabled) this.camera.clearViewOffset();
   }
@@ -139,7 +140,7 @@ export class View {
   constructor(private host: HTMLElement) {
     this.renderer.shadowMap.enabled = true;
     host.appendChild(this.renderer.domElement);
-    this.scene.background = skyTexture();
+    this.scene.background = new THREE.Color('#121722');
     this.camera.add(this.title.mesh);
     this.scene.add(this.camera);
     this.scene.add(new THREE.HemisphereLight('#dfeaff', '#2a2620', 1.5));
@@ -996,8 +997,8 @@ export class View {
     }
     if (p) {
       const q = 'type' in p ? world.pos(p) : p;
-      // смотрим чуть впереди фигуры — туда, куда стреляем
-      const goal = v(wx(q.x), 0, wz(q.y) - 6);
+      // смотрим точно на неё (на технику в воздухе — на её высоте)
+      const goal = v(wx(q.x), drone ? DRONE.height : 'h' in p ? p.h : 0.5, wz(q.y));
       const offset = this.camera.position.clone().sub(this.controls.target);
       if (this.followed !== p.id) {
         this.followed = p.id;
@@ -1006,7 +1007,7 @@ export class View {
         offset.setLength(Math.min(offset.length(), this.camera.aspect < 0.8 ? 40 : 26));
       }
       // за самолётом камера поспевает быстрее
-      this.controls.target.lerp(goal, 1 - Math.exp(-dt * ('kind' in p ? 10 : 4)));
+      this.controls.target.lerp(goal, 1 - Math.exp(-dt * 10));
       this.camera.position.copy(this.controls.target).add(offset);
     } else this.followed = null;
     // пока чем-то управляете, палец или мышь мимо кнопок не должны крутить камеру (для поворота — Q и E)
