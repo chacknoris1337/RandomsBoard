@@ -314,7 +314,10 @@ export class World {
     return { x: p.fromC + (p.c - p.fromC) * k, y: p.fromR + (p.r - p.fromR) * k };
   }
 
-  private award(side: Side, n: number) { this.points[side] = Math.min(POINTS.max * this.rules.points, this.points[side] + n * POINTS.rate * this.rules.points); }
+  /** множитель очков стороны: фора игроку против бота */
+  income: [number, number] = [1, 1];
+
+  private award(side: Side, n: number) { this.points[side] = Math.min(POINTS.max * this.rules.points, this.points[side] + n * POINTS.rate * this.rules.points * this.income[side]); }
   private emit(e: GameEvent) { this.events.push(e); }
 
   // ───────────── ходы ─────────────

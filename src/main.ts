@@ -360,7 +360,7 @@ function start(chosen: Difficulty) {
   view.setDemo(false);
   view.resize();
   world = new World(Math.random, true, mode);
-  bot = new Bot(world, 1, level);
+  bot = new Bot(world, 1, level, TOUCH);
   view.reset();
   pending = null;
   radioOpen = false;

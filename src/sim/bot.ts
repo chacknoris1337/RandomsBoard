@@ -6,10 +6,17 @@ import { pathRisk } from './auto';
 import type { Piece, World } from './world';
 
 export type Difficulty = 'easy' | 'normal' | 'hard';
+/** think — пауза между приказами, step — между ходами, fire — доля времени под огнём, income — множитель очков */
 const LEVEL = {
-  easy: { think: 2.4, step: 1.5, aimError: 2.2, save: 0.5 },
-  normal: { think: 1.2, step: 0.9, aimError: 1.1, save: 0.8 },
-  hard: { think: 0.6, step: 0.55, aimError: 0.4, save: 1 },
+  easy: { think: 2.4, step: 1.5, aimError: 2.2, save: 0.5, fire: 1, income: 1 },
+  normal: { think: 1.2, step: 0.9, aimError: 1.1, save: 0.8, fire: 1, income: 1 },
+  hard: { think: 0.6, step: 0.55, aimError: 0.4, save: 1, fire: 1, income: 1 },
+};
+/** на телефоне игрок управляется медленнее — бот тоже сбавляет */
+const PHONE: typeof LEVEL = {
+  easy: { think: 6, step: 3, aimError: 4.5, save: 0.2, fire: 0.3, income: 0.4 },
+  normal: { think: 3, step: 1.9, aimError: 2.8, save: 0.45, fire: 0.55, income: 0.65 },
+  hard: { think: 1.4, step: 1.1, aimError: 1.4, save: 0.75, fire: 0.85, income: 0.85 },
 };
 
 export class Bot {
@@ -19,12 +26,17 @@ export class Bot {
   private droneAim: { c: number; r: number } | null = null;
   private droneThink = 0;
   private weaponWish: WeaponId = 'rifle';
-  constructor(private world: World, public side: Side = 1, private level: Difficulty = 'normal') {
+  private cfg: (typeof LEVEL)['easy'];
+  constructor(private world: World, public side: Side = 1, level: Difficulty = 'normal', private phone = false) {
+    this.cfg = (phone ? PHONE : LEVEL)[level];
+    world.income[side] = this.cfg.income;
     this.wish = this.nextWish();
   }
 
   private nextWish(): AbilityId {
-    const pool: AbilityId[] = ['control', 'control', 'control', 'mine', 'mine', 'bomb', 'bomb', 'fighter', 'carpet', 'reserve', 'tank', 'tank', 'drone', 'drone', 'tent', 'tent'];
+    let pool: AbilityId[] = ['control', 'control', 'control', 'mine', 'mine', 'bomb', 'bomb', 'fighter', 'carpet', 'reserve', 'tank', 'tank', 'drone', 'drone', 'tent', 'tent'];
+    // самые разрушительные удары телефонный бот на лёгком не заказывает
+    if (this.phone && this.cfg.income < 0.5) pool = pool.filter((id) => id !== 'carpet' && id !== 'fighter');
     return pool[Math.floor(this.world.random() * pool.length)];
   }
 
@@ -37,7 +49,7 @@ export class Bot {
     this.fly(dt);
     if (this.timer > 0) return;
     // в тотальной войне очков вчетверо больше — тратить их надо живее
-    this.timer = LEVEL[this.level].think / w.rules.points;
+    this.timer = this.cfg.think / w.rules.points;
     const king = w.king(this.side);
     // король в опасности — спасаем его вручную
     if (king && w.isInCheck(this.side) && !w.control[this.side] && w.takeControl(this.side, king.id)) {
@@ -49,7 +61,7 @@ export class Bot {
     if (w.planes.some((p) => p.kind === 'fighter' && p.side !== this.side) && !w.planes.some((p) => p.kind === 'fighter' && p.side === this.side) && w.callFighter(this.side)) return;
     if (this.wish === 'control' && w.control[this.side]) this.wish = this.nextWish();
     // копить на то, что сейчас бесполезно (некого возрождать), незачем
-    if (this.use(this.wish) || !w.available(this.side, this.wish) || w.random() < 1 - LEVEL[this.level].save) this.wish = this.nextWish();
+    if (this.use(this.wish) || !w.available(this.side, this.wish) || w.random() < 1 - this.cfg.save) this.wish = this.nextWish();
   }
 
   /** выдаёт управляемой фигуре оружие и бросает бесполезное управление */
@@ -119,7 +131,7 @@ export class Bot {
     const w = this.world, d = w.drone(this.side);
     if (!d) return void (this.droneAim = null);
     if ((this.droneThink -= dt) <= 0 || !this.droneAim) {
-      this.droneThink = LEVEL[this.level].think / 2;
+      this.droneThink = this.cfg.think / 2;
       this.droneAim = this.cluster(DRONE.radius);
     }
     const t = this.droneAim;
@@ -136,7 +148,7 @@ export class Bot {
       if (s > top) { top = s; best = e; }
     }
     if (!best) return null;
-    const err = () => Math.round((this.world.random() - 0.5) * 2 * LEVEL[this.level].aimError);
+    const err = () => Math.round((this.world.random() - 0.5) * 2 * this.cfg.aimError);
     const clamp = (v: number) => Math.max(0, Math.min(SIZE - 1, v));
     return { c: clamp(best.c + err()), r: clamp(best.r + err()) };
   }
@@ -154,14 +166,16 @@ export class Bot {
     const crate = ctl.weapon && !loaded ? this.crate(p, 14) : undefined;
     const d = (e: Piece) => Math.hypot(e.c - p.c, e.r - p.r);
     const target = [...enemies].sort((a, b) => d(a) - d(b) - (a.type === 'k' ? 4 : 0) + (b.type === 'k' ? 4 : 0))[0];
-    const err = LEVEL[this.level].aimError * 0.5;
+    const err = this.cfg.aimError * 0.5;
     // вражеский танк в зоне поражения — сначала он
     const tank = w.tanks.find((t) => t.side === foe && Math.hypot(t.x - p.c, t.y - p.r) <= range);
-    ctl.trigger = !!tank || (d(target) <= range && w.sight(p.c, p.r, target.c, target.r));
+    // стреляет очередями с передышками
+    const firing = w.time % 4 < 4 * this.cfg.fire;
+    ctl.trigger = firing && (!!tank || (d(target) <= range && w.sight(p.c, p.r, target.c, target.r)));
     ctl.aimC = (tank ? tank.x : target.c) + Math.sin(w.time * 5) * err;
     ctl.aimR = (tank ? tank.y : target.r) + Math.cos(w.time * 7) * err;
     if (this.stepTimer > 0 || p.wait > 0) return;
-    this.stepTimer = LEVEL[this.level].step;
+    this.stepTimer = this.cfg.step;
     // идём к цели в обход камней
     const field = distField(w.grid.rocks, [crate ?? { c: target.c, r: target.r }]);
     let best = null, top = -Infinity;
