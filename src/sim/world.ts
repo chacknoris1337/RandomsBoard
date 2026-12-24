@@ -1,6 +1,6 @@
 /** Вся игра в реальном времени без графики: update(dt) двигает мир и складывает события. */
 import {
-  ability, AbilityId, BOMB, CARPET, CONTROL_TIME, FIGHTER, FLAME, GUN, KING_HIT, MANUAL_COOLDOWN,
+  ability, AbilityId, BOMB, CARPET, CRATES, GRENADE, RIFLE, SOLDIER, TENT, WeaponId, WEAPONS, FIGHTER, FLAME, GUN, KING_HIT, MANUAL_COOLDOWN,
   KING_ARMOR, KING_SHIELD, MINE, MOVE_TIME, DRONE, ROCKS, RESPAWN, REVIVE_SHIELD, TANK, PIECES, DOMINATION, MODES, ModeId, PAWN_ROW, SAPPER, setBoard, START_COL, PieceType, POINTS, Side, SIZE,
 } from './config';
 import { attacked, forward, Grid, idx, inside, isRock, Move, movesOf, Unit } from './moves';
@@ -14,6 +14,8 @@ export interface Piece extends Unit {
   wait: number;
   /** длительность текущей перезарядки после хода */
   rest: number;
+  /** солдат: секунд до следующего выстрела */
+  shoot: number;
   fromC: number;
   fromR: number;
   /** прогресс анимации хода 0..1 */
@@ -28,8 +30,10 @@ export interface Fallen { type: PieceType; c: number; r: number }
 export interface Tank { id: number; side: Side; x: number; y: number; heading: number; turret: number; hp: number; left: number; reload: number }
 export interface Drone { id: number; side: Side; x: number; y: number; dx: number; dy: number; goal: { x: number; y: number } | null; hp: number; left: number }
 export interface Shell { id: number; side: Side; x: number; y: number; tx: number; ty: number; left: number }
-export type ControlKind = 'control' | 'gun' | 'flame';
-export interface Control { id: number; kind: ControlKind; left: number; trigger: boolean; aimC: number; aimR: number; reload: number }
+export interface Control { id: number; weapon: WeaponId | null; ammo: number; trigger: boolean; aimC: number; aimR: number; reload: number }
+export interface Grenade { id: number; side: Side; x0: number; y0: number; tx: number; ty: number; t: number }
+export interface Tent { id: number; side: Side; c: number; r: number; hp: number; left: number; timer: number }
+export interface Crate { id: number; c: number; r: number }
 export interface Mine { id: number; side: Side; c: number; r: number }
 export interface Bullet { id: number; side: Side; x: number; y: number; h: number; vx: number; vy: number; vh: number; left: number; damage: number; air: boolean; prey?: number }
 export interface Plane {
@@ -49,7 +53,11 @@ export type GameEvent =
   | { type: 'hit'; piece: Piece; amount: number }
   | { type: 'check'; by: Side }
   | { type: 'explosion'; x: number; y: number; radius: number }
-  | { type: 'shot'; side: Side }
+  | { type: 'shot'; side: Side; x: number; y: number; dir: number }
+  | { type: 'throw'; side: Side }
+  | { type: 'spawn'; piece: Piece }
+  | { type: 'ammo'; side: Side; c: number; r: number }
+  | { type: 'tentdown'; tent: Tent }
   | { type: 'flame'; side: Side; x: number; y: number; dir: number }
   | { type: 'ability'; side: Side; id: AbilityId }
   | { type: 'promote'; piece: Piece }
@@ -70,6 +78,10 @@ export class World {
   pieces: Piece[] = [];
   grid!: Grid<Piece>;
   drones: Drone[] = [];
+  grenades: Grenade[] = [];
+  tents: Tent[] = [];
+  crates: Crate[] = [];
+  private crateTimer = CRATES.every;
   points = [0, 0];
   zones: Zone[] = [];
   /** очки победы в захвате точек */
@@ -120,6 +132,7 @@ export class World {
         this.add(type, 1, col + i, SIZE - PAWN_ROW);
       }
     }
+    for (let i = 0; i < CRATES.count * rules.regiments; i++) this.spawnCrate();
   }
 
   // ───────────── сапёр ─────────────
@@ -250,7 +263,7 @@ export class World {
   add(type: PieceType, side: Side, c: number, r: number): Piece {
     const p: Piece = {
       id: this.nextId++, type, side, c, r, fromC: c, fromR: r, t: 1, alive: true, shield: 0, born: { type, c, r },
-      hp: PIECES[type].hp, maxHp: PIECES[type].hp, wait: 1 + this.random() * PIECES[type].cooldown, rest: 0,
+      hp: PIECES[type].hp, maxHp: PIECES[type].hp, wait: 1 + this.random() * PIECES[type].cooldown, rest: 0, shoot: 1 + this.random() * 2,
     };
     if (type === 'k') p.hp = p.maxHp = p.hp * this.rules.kingHp;
     this.pieces.push(p);
@@ -347,6 +360,7 @@ export class World {
       this.emit({ type: 'promote', piece: p });
     }
     this.emit({ type: 'move', piece: p });
+    this.pickCrates(p, startC, startR);
     if (this.minefield) {
       // пройденные клетки открываются
       if (p.type !== 'n') {
@@ -393,7 +407,7 @@ export class World {
     if (this.grid[idx(p.c, p.r)] === p) this.grid[idx(p.c, p.r)] = null;
     for (const s of [0, 1] as Side[]) if (this.control[s]?.id === p.id) this.control[s] = null;
     this.emit({ type: 'death', piece: p });
-    if (p.type !== 'k' || this.mode === 'domination') this.fallen[p.side].push(p.born);
+    if (p.type !== 's' && (p.type !== 'k' || this.mode === 'domination')) this.fallen[p.side].push(p.born);
     // в захвате точек король возрождается: побеждают очки
     if (p.type === 'k' && this.mode !== 'domination' && !this.over) {
       // если оба короля гибнут одним взрывом — ничья
@@ -434,6 +448,8 @@ export class World {
       const d = Math.hypot(t.x - x, t.y - y);
       if (d <= radius + 0.5) this.damageTank(t, damage * (1 - 0.6 * Math.min(1, d / radius)), by);
     }
+    for (const t of [...this.tents])
+      if (!(enemiesOnly && t.side === by) && Math.hypot(t.c - x, t.r - y) <= radius + 0.5) this.damageTent(t, damage, by);
     for (const q of [...this.drones])
       if (!(enemiesOnly && q.side === by) && Math.hypot(q.x - x, q.y - y) <= radius) this.damageDrone(q, damage);
   }
@@ -449,6 +465,7 @@ export class World {
     if (id === 'mine') return this.mines.filter((m) => m.side === side).length < MINE.max * this.rules.points;
     if (id === 'reserve') return !!this.nextRevive(side);
     if (id === 'drone') return !this.drone(side);
+    if (id === 'tent') return !this.tents.some((t) => t.side === side);
     return true;
   }
 
@@ -538,7 +555,7 @@ export class World {
       t.reload -= dt;
       if (t.left <= 0) { this.tanks.splice(this.tanks.indexOf(t), 1); continue; }
       const foe: Side = t.side === 0 ? 1 : 0;
-      const targets = [...this.army(foe).map((p) => this.pos(p)), ...this.tanks.filter((o) => o.side === foe)];
+      const targets = [...this.army(foe).map((p) => this.pos(p)), ...this.tanks.filter((o) => o.side === foe), ...this.tents.filter((o) => o.side === foe).map((o) => ({ x: o.c, y: o.r }))];
       let goal: { x: number; y: number } | null = null, best = Infinity;
       for (const q of targets) {
         const d = Math.hypot(q.x - t.x, q.y - t.y);
@@ -673,12 +690,25 @@ export class World {
     this.emit({ type: 'ability', side, id });
   }
 
-  takeControl(side: Side, kind: ControlKind, pieceId: number): boolean {
+  takeControl(side: Side, pieceId: number): boolean {
     const p = this.piece(pieceId);
-    if (!p || p.side !== side || !this.canUse(side, kind)) return false;
-    this.pay(side, kind);
-    this.control[side] = { id: p.id, kind, left: CONTROL_TIME[kind], trigger: false, aimC: p.c, aimR: p.r + forward(side), reload: 0 };
+    if (!p || p.side !== side || this.control[side]?.id === p.id || !this.canUse(side, 'control')) return false;
+    this.release(side);
+    this.pay(side, 'control');
+    // солдат приходит со своим ружьём
+    const weapon = p.type === 's' ? 'rifle' : null;
+    this.control[side] = { id: p.id, weapon, ammo: weapon ? WEAPONS[weapon].ammo : 0, trigger: false, aimC: p.c, aimR: p.r + forward(side), reload: 0 };
     p.wait = 0;
+    return true;
+  }
+
+  canArm(side: Side, id: WeaponId) { return !this.over && !!this.control[side] && this.points[side] >= WEAPONS[id].cost; }
+
+  /** выдать управляемой фигуре оружие с полным боезапасом */
+  arm(side: Side, id: WeaponId): boolean {
+    if (!this.canArm(side, id)) return false;
+    this.points[side] -= WEAPONS[id].cost;
+    Object.assign(this.control[side]!, { weapon: id, ammo: WEAPONS[id].ammo, reload: 0.2, trigger: false });
     return true;
   }
 
@@ -770,6 +800,10 @@ export class World {
     this.updateTanks(dt);
     this.updateShells(dt);
     this.updateDrones(dt);
+    this.updateGrenades(dt);
+    this.updateTents(dt);
+    this.updateSoldiers(dt);
+    this.updateCrates(dt);
     this.updateMinefield(dt);
     if (!this.over) this.updateZones(dt);
     if (!this.over) this.updateRespawn(dt);
@@ -803,37 +837,161 @@ export class World {
       const ctl = this.control[side];
       if (!ctl) continue;
       const p = this.piece(ctl.id);
-      ctl.left -= dt;
       ctl.reload -= dt;
-      if (!p || ctl.left <= 0) { this.release(side); continue; }
-      if (!ctl.trigger || ctl.kind === 'control') continue;
+      if (!p) { this.release(side); continue; }
+      if (!ctl.trigger || !ctl.weapon || ctl.ammo <= 0) continue;
       const from = this.pos(p);
       const dir = Math.atan2(ctl.aimR - from.y, ctl.aimC - from.x);
-      if (ctl.kind === 'gun') {
+      if (ctl.weapon === 'gun' || ctl.weapon === 'rifle') {
         if (ctl.reload > 0) continue;
-        ctl.reload = GUN.rate;
-        const a = dir + (this.random() - 0.5) * GUN.spread * 2;
-        this.bullets.push({ id: this.nextId++, side, x: from.x, y: from.y, h: 0.6, vx: Math.cos(a) * GUN.speed, vy: Math.sin(a) * GUN.speed, vh: 0, left: GUN.range / GUN.speed, damage: GUN.damage, air: false });
-        this.emit({ type: 'shot', side });
+        const gun = ctl.weapon === 'gun' ? GUN : RIFLE;
+        ctl.reload = gun.rate;
+        ctl.ammo--;
+        const spread = ctl.weapon === 'gun' ? (this.random() - 0.5) * GUN.spread * 2 : 0;
+        this.fire(side, from.x, from.y, dir + spread, gun.speed, gun.range, gun.damage);
+      } else if (ctl.weapon === 'grenade') {
+        if (ctl.reload > 0) continue;
+        const d = Math.min(GRENADE.range, Math.hypot(ctl.aimC - from.x, ctl.aimR - from.y));
+        this.grenades.push({ id: this.nextId++, side, x0: from.x, y0: from.y, tx: from.x + Math.cos(dir) * d, ty: from.y + Math.sin(dir) * d, t: 0 });
+        this.emit({ type: 'throw', side });
+        // граната одноразовая
+        Object.assign(ctl, { weapon: null, ammo: 0, trigger: false });
       } else {
-        this.emit({ type: 'flame', side, x: from.x, y: from.y, dir });
-        for (const q of [...this.pieces]) {
-          if (!q.alive || q.side === side) continue;
-          const to = this.pos(q);
-          const d = Math.hypot(to.x - from.x, to.y - from.y);
-          const off = Math.abs(angleDiff(Math.atan2(to.y - from.y, to.x - from.x), dir));
-          if (d <= FLAME.range && (off <= FLAME.angle || d < 1.5 && off < 1.2) && this.sight(from.x, from.y, to.x, to.y)) this.damage(q, FLAME.dps * dt, side);
-        }
-        for (const q of [...this.tanks]) {
-          const d = Math.hypot(q.x - from.x, q.y - from.y);
-          if (q.side !== side && d <= FLAME.range && Math.abs(angleDiff(Math.atan2(q.y - from.y, q.x - from.x), dir)) <= FLAME.angle && this.sight(from.x, from.y, q.x, q.y)) this.damageTank(q, FLAME.dps * dt, side);
-        }
-        for (const q of [...this.drones]) {
-          const d = Math.hypot(q.x - from.x, q.y - from.y);
-          if (q.side !== side && d <= FLAME.range && Math.abs(angleDiff(Math.atan2(q.y - from.y, q.x - from.x), dir)) <= FLAME.angle) this.damageDrone(q, FLAME.dps * dt);
-        }
+        ctl.ammo = Math.max(0, ctl.ammo - dt);
+        this.burn(side, from, dir, dt);
       }
     }
+  }
+
+  private fire(side: Side, x: number, y: number, dir: number, speed: number, range: number, damage: number) {
+    this.bullets.push({ id: this.nextId++, side, x, y, h: 0.6, vx: Math.cos(dir) * speed, vy: Math.sin(dir) * speed, vh: 0, left: range / speed, damage, air: false });
+    this.emit({ type: 'shot', side, x, y, dir });
+  }
+
+  private burn(side: Side, from: { x: number; y: number }, dir: number, dt: number) {
+    this.emit({ type: 'flame', side, x: from.x, y: from.y, dir });
+    const hit = (x: number, y: number) => {
+      const d = Math.hypot(x - from.x, y - from.y);
+      const off = Math.abs(angleDiff(Math.atan2(y - from.y, x - from.x), dir));
+      return d <= FLAME.range && (off <= FLAME.angle || (d < 1.5 && off < 1.2)) && this.sight(from.x, from.y, x, y);
+    };
+    for (const q of [...this.pieces]) {
+      if (!q.alive || q.side === side) continue;
+      const to = this.pos(q);
+      if (hit(to.x, to.y)) this.damage(q, FLAME.dps * dt, side);
+    }
+    for (const q of [...this.tanks]) if (q.side !== side && hit(q.x, q.y)) this.damageTank(q, FLAME.dps * dt, side);
+    for (const t of [...this.tents]) if (t.side !== side && hit(t.c, t.r)) this.damageTent(t, FLAME.dps * dt, side);
+    for (const q of [...this.drones]) if (q.side !== side && hit(q.x, q.y)) this.damageDrone(q, FLAME.dps * dt);
+  }
+
+  // ───────────── гранаты ─────────────
+
+  private updateGrenades(dt: number) {
+    for (const g of this.grenades) if ((g.t += dt) >= GRENADE.flight + GRENADE.fuse) this.explode(g.tx, g.ty, GRENADE.radius, GRENADE.damage, g.side, true);
+    this.grenades = this.grenades.filter((g) => g.t < GRENADE.flight + GRENADE.fuse);
+  }
+
+  // ───────────── ящики с патронами ─────────────
+
+  private spawnCrate() {
+    const from = PAWN_ROW + 2;
+    for (let i = 0; i < 100; i++) {
+      const c = Math.floor(this.random() * SIZE), r = from + Math.floor(this.random() * (SIZE - 2 * from));
+      if (this.at(c, r) || isRock(this.grid, c, r) || this.minefield?.[idx(c, r)] || this.crates.some((q) => q.c === c && q.r === r)) continue;
+      this.crates.push({ id: this.nextId++, c, r });
+      this.reveal(c, r);
+      return;
+    }
+  }
+
+  private updateCrates(dt: number) {
+    if ((this.crateTimer -= dt) > 0) return;
+    this.crateTimer = CRATES.every / this.rules.regiments;
+    if (this.crates.length < CRATES.count * this.rules.regiments) this.spawnCrate();
+  }
+
+  /** управляемая фигура с оружием пополняет патроны, проходя по ящику */
+  private pickCrates(p: Piece, fromC: number, fromR: number) {
+    const ctl = this.control[p.side];
+    if (ctl?.id !== p.id || !ctl.weapon || ctl.weapon === 'grenade' || ctl.ammo >= WEAPONS[ctl.weapon].ammo) return;
+    const dc = Math.sign(p.c - fromC), dr = Math.sign(p.r - fromR);
+    const cells = [[p.c, p.r]];
+    if (p.type !== 'n') for (let x = fromC + dc, y = fromR + dr; x !== p.c || y !== p.r; x += dc, y += dr) cells.push([x, y]);
+    const crate = this.crates.find((q) => cells.some(([x, y]) => q.c === x && q.r === y));
+    if (!crate) return;
+    this.crates.splice(this.crates.indexOf(crate), 1);
+    ctl.ammo = WEAPONS[ctl.weapon].ammo;
+    this.emit({ type: 'ammo', side: p.side, c: crate.c, r: crate.r });
+  }
+
+  // ───────────── палатка и солдаты ─────────────
+
+  canPlaceTent(side: Side, c: number, r: number) {
+    return this.canPlaceMine(side, c, r) && !this.minefield?.[idx(c, r)] && !this.tents.some((t) => t.c === c && t.r === r);
+  }
+
+  placeTent(side: Side, c: number, r: number): boolean {
+    if (!this.canUse(side, 'tent') || !this.canPlaceTent(side, c, r)) return false;
+    this.pay(side, 'tent');
+    this.tents.push({ id: this.nextId++, side, c, r, hp: TENT.hp, left: TENT.life, timer: 2 });
+    this.reveal(c, r);
+    return true;
+  }
+
+  damageTent(t: Tent, amount: number, by?: Side) {
+    if (t.hp <= 0) return;
+    t.hp -= amount;
+    if (t.hp > 0) return;
+    if (by !== undefined && by !== t.side) this.award(by, TENT.bounty);
+    this.tents.splice(this.tents.indexOf(t), 1);
+    this.emit({ type: 'tentdown', tent: t });
+  }
+
+  private updateTents(dt: number) {
+    for (const t of [...this.tents]) {
+      const foe: Side = t.side === 0 ? 1 : 0;
+      const near = this.army(foe).filter((p) => Math.hypot(p.c - t.c, p.r - t.r) <= TENT.meleeRange).length;
+      if (near) this.damageTent(t, near * TENT.meleeDps * dt, foe);
+      if (t.hp <= 0) continue;
+      if ((t.left -= dt) <= 0) { this.tents.splice(this.tents.indexOf(t), 1); continue; }
+      if ((t.timer -= dt) > 0 || this.army(t.side).filter((p) => p.type === 's').length >= TENT.maxSoldiers) continue;
+      // выход — вперёд, к врагу, или в любую соседнюю свободную клетку
+      const f = forward(t.side);
+      const exit = [[0, f], [1, f], [-1, f], [1, 0], [-1, 0], [0, -f], [1, -f], [-1, -f]]
+        .map(([dc, dr]) => ({ c: t.c + dc, r: t.r + dr }))
+        .find((q) => inside(q.c, q.r) && !this.at(q.c, q.r) && !isRock(this.grid, q.c, q.r) && !this.minefield?.[idx(q.c, q.r)]);
+      if (!exit) continue;
+      t.timer = TENT.every;
+      const p = this.add('s', t.side, exit.c, exit.r);
+      this.reveal(exit.c, exit.r);
+      this.emit({ type: 'spawn', piece: p });
+      this.afterMove(t.side);
+    }
+  }
+
+  /** солдаты под автоматикой сами стреляют из ружей */
+  private updateSoldiers(dt: number) {
+    for (const p of this.pieces) {
+      if (p.type !== 's' || !p.alive || this.control[p.side]?.id === p.id || (p.shoot -= dt) > 0) continue;
+      const target = this.inSight(p, SOLDIER.range);
+      if (!target) { p.shoot = 0.4; continue; }
+      p.shoot = SOLDIER.rate * (0.8 + this.random() * 0.4);
+      const from = this.pos(p);
+      this.fire(p.side, from.x, from.y, Math.atan2(target.y - from.y, target.x - from.x), SOLDIER.speed, SOLDIER.range + 1, SOLDIER.damage);
+    }
+  }
+
+  /** ближайший враг, которого фигура видит в пределах дальности */
+  inSight(p: Piece, range: number) {
+    const foe: Side = p.side === 0 ? 1 : 0;
+    const from = this.pos(p);
+    let best: { x: number; y: number } | null = null, top = range;
+    for (const q of [...this.army(foe).map((e) => this.pos(e)), ...this.tanks.filter((t) => t.side === foe), ...this.tents.filter((t) => t.side === foe).map((t) => ({ x: t.c, y: t.r }))]) {
+      const d = Math.hypot(q.x - from.x, q.y - from.y);
+      if (d < top && this.sight(from.x, from.y, q.x, q.y)) { top = d; best = q; }
+    }
+    return best;
   }
 
   private updateTriggered(dt: number) {
@@ -904,7 +1062,7 @@ export class World {
       h = rival.h;
     } else {
       let best = FIGHTER.fireRange;
-      for (const q of [...this.army(foe).map((e) => this.pos(e)), ...this.tanks.filter((t) => t.side === foe), ...this.drones.filter((d) => d.side === foe)]) {
+      for (const q of [...this.army(foe).map((e) => this.pos(e)), ...this.tanks.filter((t) => t.side === foe), ...this.drones.filter((d) => d.side === foe), ...this.tents.filter((t) => t.side === foe).map((t) => ({ x: t.c, y: t.r }))]) {
         const d = Math.hypot(q.x - pl.x, q.y - pl.y);
         if (d < best && d > 1.5 && ahead(q, 0.5)) { best = d; target = q; }
       }
@@ -919,7 +1077,7 @@ export class World {
     const tx = target.x + (prey ? Math.cos(prey.heading) * lead : 0) + (this.random() - 0.5) * 1.2;
     const ty = target.y + (prey ? Math.sin(prey.heading) * lead : 0) + (this.random() - 0.5) * 1.2;
     this.bullets.push({ id: this.nextId++, side: pl.side, x: pl.x, y: pl.y, h: pl.h, vx: (tx - pl.x) / fly, vy: (ty - pl.y) / fly, vh: (h - pl.h) / fly, left: prey ? fly * 1.3 : fly, damage: prey ? FIGHTER.airDamage : FIGHTER.damage, air: true, prey: prey?.id });
-    this.emit({ type: 'shot', side: pl.side });
+    this.emit({ type: 'shot', side: pl.side, x: pl.x, y: pl.y, dir: pl.heading });
   }
 
   private damagePlane(pl: Plane, amount: number, by: Side) {
@@ -963,6 +1121,12 @@ export class World {
         if (b.air && b.left > 1e-4) continue;
         if (!b.air && isRock(this.grid, Math.round(b.x), Math.round(b.y))) {
           this.emit({ type: 'chip', x: b.x, y: b.y });
+          b.left = 0;
+          continue;
+        }
+        const tent = this.tents.find((t) => t.side !== b.side && Math.hypot(t.c - b.x, t.r - b.y) < 0.8);
+        if (tent) {
+          this.damageTent(tent, b.damage, b.side);
           b.left = 0;
           continue;
         }

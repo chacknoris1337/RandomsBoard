@@ -62,7 +62,8 @@ export function movesOf(grid: Grid, p: Unit): Move[] {
     case 'b': ray(DIAG, SLIDE); break;
     case 'r': ray(ORTHO, SLIDE); break;
     case 'q': ray(ALL, SLIDE); break;
-    case 'k': ray(ALL, 1); break;
+    case 'k':
+    case 's': ray(ALL, 1); break;
   }
   return out;
 }
@@ -77,7 +78,7 @@ export function attacked(grid: Grid, c: number, r: number, by: Side, ignore?: Un
   const pr = r - forward(by);
   if (is(c - 1, pr, 'p') || is(c + 1, pr, 'p')) return true;
   if (KNIGHT.some(([dc, dr]) => is(c + dc, r + dr, 'n'))) return true;
-  if (ALL.some(([dc, dr]) => is(c + dc, r + dr, 'k'))) return true;
+  if (ALL.some(([dc, dr]) => is(c + dc, r + dr, 'ks'))) return true;
   for (const [dirs, types] of [[DIAG, 'bq'], [ORTHO, 'rq']] as const)
     for (const [dc, dr] of dirs)
       for (let k = 1; k <= SLIDE; k++) {

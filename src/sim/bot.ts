@@ -1,9 +1,9 @@
 /** Бот пользуется ровно теми же методами World и платит те же очки, что и игрок. */
-import { ability, AbilityId, BOMB, CARPET, DRONE, FLAME, GUN, PIECES, Side, SIZE } from './config';
+import { ability, AbilityId, BOMB, CARPET, DRONE, FLAME, GRENADE, GUN, PAWN_ROW, PIECES, RIFLE, Side, SIZE, WeaponId } from './config';
 import { attacked, idx } from './moves';
 import { distField } from './path';
 import { pathRisk } from './auto';
-import type { ControlKind, Piece, World } from './world';
+import type { Piece, World } from './world';
 
 export type Difficulty = 'easy' | 'normal' | 'hard';
 const LEVEL = {
@@ -18,12 +18,13 @@ export class Bot {
   private wish: AbilityId;
   private droneAim: { c: number; r: number } | null = null;
   private droneThink = 0;
+  private weaponWish: WeaponId = 'rifle';
   constructor(private world: World, public side: Side = 1, private level: Difficulty = 'normal') {
     this.wish = this.nextWish();
   }
 
   private nextWish(): AbilityId {
-    const pool: AbilityId[] = ['control', 'mine', 'mine', 'gun', 'gun', 'flame', 'flame', 'bomb', 'bomb', 'fighter', 'carpet', 'reserve', 'tank', 'tank', 'drone', 'drone'];
+    const pool: AbilityId[] = ['control', 'control', 'control', 'mine', 'mine', 'bomb', 'bomb', 'fighter', 'carpet', 'reserve', 'tank', 'tank', 'drone', 'drone', 'tent', 'tent'];
     return pool[Math.floor(this.world.random() * pool.length)];
   }
 
@@ -39,11 +40,34 @@ export class Bot {
     this.timer = LEVEL[this.level].think / w.rules.points;
     const king = w.king(this.side);
     // король в опасности — спасаем его вручную
-    if (king && w.isInCheck(this.side) && !w.control[this.side] && w.takeControl(this.side, w.canUse(this.side, 'flame') ? 'flame' : 'control', king.id)) return;
+    if (king && w.isInCheck(this.side) && !w.control[this.side] && w.takeControl(this.side, king.id)) {
+      w.arm(this.side, w.canArm(this.side, 'flame') ? 'flame' : 'rifle');
+      return;
+    }
+    this.equip();
     // в небе чужой истребитель — поднимаем свой на перехват
     if (w.planes.some((p) => p.kind === 'fighter' && p.side !== this.side) && !w.planes.some((p) => p.kind === 'fighter' && p.side === this.side) && w.callFighter(this.side)) return;
+    if (this.wish === 'control' && w.control[this.side]) this.wish = this.nextWish();
     // копить на то, что сейчас бесполезно (некого возрождать), незачем
     if (this.use(this.wish) || !w.available(this.side, this.wish) || w.random() < 1 - LEVEL[this.level].save) this.wish = this.nextWish();
+  }
+
+  /** выдаёт управляемой фигуре оружие и бросает бесполезное управление */
+  private equip() {
+    const w = this.world, ctl = w.control[this.side], p = w.controlled(this.side);
+    if (!ctl || !p) return;
+    if (ctl.weapon && ctl.ammo > 0) return;
+    // без патронов и ящиков поблизости король возвращается под автоматику
+    if (p.type === 'k' && !w.isInCheck(this.side)) return w.release(this.side);
+    if (ctl.weapon && this.crate(p, 10)) return;
+    if (w.arm(this.side, this.weaponWish)) {
+      const pool: WeaponId[] = ['rifle', 'rifle', 'gun', 'flame', 'grenade'];
+      this.weaponWish = pool[Math.floor(w.random() * pool.length)];
+    }
+  }
+
+  private crate(p: Piece, range: number) {
+    return this.world.crates.map((q) => [q, Math.hypot(q.c - p.c, q.r - p.r)] as const).filter(([, d]) => d < range).sort((a, b) => a[1] - b[1])[0]?.[0];
   }
 
   private enemies() { return this.world.army(this.side === 0 ? 1 : 0); }
@@ -55,6 +79,14 @@ export class Bot {
     if (id === 'reserve') return w.revive(side);
     if (id === 'tank') return w.callTank(side);
     if (id === 'drone') return w.callDrone(side);
+    if (id === 'tent') {
+      for (let i = 0; i < 20; i++) {
+        const row = PAWN_ROW + 3 + Math.floor(w.random() * Math.max(1, SIZE / 2 - PAWN_ROW - 5));
+        const c = Math.round(SIZE / 2 + (w.random() - 0.5) * 16);
+        if (w.placeTent(side, c, side === 0 ? row : SIZE - 1 - row)) return true;
+      }
+      return false;
+    }
     if (id === 'bomb' || id === 'carpet') {
       const t = this.cluster(id === 'bomb' ? BOMB.radius : CARPET.length / 3);
       return !!t && w.callBomber(side, id, t.c, t.r);
@@ -76,9 +108,11 @@ export class Bot {
     if (w.control[side]) return false;
     // берём фигуру, ближайшую к врагу
     const enemies = this.enemies();
-    const gap = (p: Piece) => Math.min(...enemies.map((e) => Math.hypot(e.c - p.c, e.r - p.r))) + (p.type === 'k' ? 12 : 0) + (p.type === 'p' ? 3 : 0);
+    const gap = (p: Piece) => Math.min(...enemies.map((e) => Math.hypot(e.c - p.c, e.r - p.r))) + (p.type === 'k' ? 12 : 0) + (p.type === 'p' ? 3 : 0) - (p.type === 's' ? 4 : 0);
     const own = w.army(side).sort((a, b) => gap(a) - gap(b));
-    return own.length > 0 && w.takeControl(side, id as ControlKind, own[0].id);
+    if (!own.length || !w.takeControl(side, own[0].id)) return false;
+    this.equip();
+    return true;
   }
 
   private fly(dt: number) {
@@ -114,7 +148,10 @@ export class Bot {
     const foe: Side = this.side === 0 ? 1 : 0;
     const enemies = this.enemies();
     if (!enemies.length) return;
-    const range = ctl.kind === 'gun' ? GUN.range - 1 : ctl.kind === 'flame' ? FLAME.range - 0.5 : 0;
+    const loaded = ctl.ammo > 0 ? ctl.weapon : null;
+    const range = loaded === 'gun' ? GUN.range - 1 : loaded === 'rifle' ? RIFLE.range - 6 : loaded === 'flame' ? FLAME.range - 0.5 : loaded === 'grenade' ? GRENADE.range - 0.5 : 0;
+    // кончились патроны — идём за ящиком
+    const crate = ctl.weapon && !loaded ? this.crate(p, 14) : undefined;
     const d = (e: Piece) => Math.hypot(e.c - p.c, e.r - p.r);
     const target = [...enemies].sort((a, b) => d(a) - d(b) - (a.type === 'k' ? 4 : 0) + (b.type === 'k' ? 4 : 0))[0];
     const err = LEVEL[this.level].aimError * 0.5;
@@ -126,13 +163,13 @@ export class Bot {
     if (this.stepTimer > 0 || p.wait > 0) return;
     this.stepTimer = LEVEL[this.level].step;
     // идём к цели в обход камней
-    const field = distField(w.grid.rocks, [{ c: target.c, r: target.r }]);
+    const field = distField(w.grid.rocks, [crate ?? { c: target.c, r: target.r }]);
     let best = null, top = -Infinity;
     for (const m of w.manualMoves(this.side)) {
       const victim = w.at(m.c, m.r);
       const td = w.sight(m.c, m.r, target.c, target.r) ? Math.hypot(target.c - m.c, target.r - m.r) : field[idx(m.c, m.r)] + range;
       // с оружием держим дистанцию, без него идём на сближение
-      let s = range ? -Math.abs(td - range * 0.7) * 4 : -td * 4;
+      let s = crate ? -field[idx(m.c, m.r)] * 6 : range ? -Math.abs(td - range * 0.7) * 4 : -td * 4;
       if (victim) s += PIECES[victim.type].value * 3;
       if (attacked(w.grid, m.c, m.r, foe, p)) s -= PIECES[p.type].value * (p.type === 'k' ? 10 : 0.7);
       if (w.mines.some((q) => q.side === this.side && q.c === m.c && q.r === m.r)) s -= 1000;

@@ -58,6 +58,16 @@ export function pieceModel(type: PieceType, side: Side): THREE.Group {
       body('k', 0.15, 1.02, 0.28);
       g.add(mesh(box(0.1, 0.36, 0.1), m, 0, 1.24, 0), mesh(box(0.28, 0.1, 0.1), m, 0, 1.28, 0));
       break;
+    case 's': {
+      // солдат: фигурка в каске и с ружьём
+      body('s', 0.14, 0.46, 0.2);
+      g.add(mesh(ball(0.15), m, 0, 0.64, 0));
+      const helmet = mesh(geo('helmet', () => new THREE.SphereGeometry(0.2, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2)), std(side ? '#6b3128' : '#4f6b35', 0.7, 0.3), 0, 0.68, 0);
+      const rifle = mesh(box(0.07, 0.07, 0.75), DARK, 0.27, 0.45, side ? 0.12 : -0.12);
+      rifle.rotation.x = side ? -0.35 : 0.35;
+      g.add(helmet, rifle);
+      break;
+    }
     case 'n': {
       body('n', 0.24, 0.28, 0.3);
       const head = geo('knight', () => {
@@ -84,14 +94,18 @@ export function pieceModel(type: PieceType, side: Side): THREE.Group {
 }
 
 /** Модели оружия смотрят вдоль +X. */
-export function weaponModel(kind: 'gun' | 'flame'): THREE.Group {
+export function weaponModel(kind: 'gun' | 'flame' | 'rifle' | 'grenade'): THREE.Group {
   const g = new THREE.Group();
   const barrel = (r: number, len: number, x: number, m: THREE.Material) => {
     const b = mesh(cyl(r, r, len), m, x, 0, 0);
     b.rotation.z = Math.PI / 2;
     return b;
   };
-  if (kind === 'gun') {
+  if (kind === 'grenade') {
+    g.add(mesh(ball(0.16), std('#3f5a2a', 0.6, 0.4), 0.45, 0, 0));
+  } else if (kind === 'rifle') {
+    g.add(barrel(0.04, 1.2, 0.85, DARK), mesh(box(0.55, 0.14, 0.11), std('#6b4a2b'), 0.12, -0.04, 0), mesh(box(0.22, 0.08, 0.08), METAL, 0.6, 0.09, 0));
+  } else if (kind === 'gun') {
     g.add(mesh(box(0.6, 0.18, 0.14), DARK, 0.35, 0, 0), barrel(0.045, 0.7, 0.95, METAL), mesh(box(0.12, 0.34, 0.1), DARK, 0.4, -0.2, 0), mesh(box(0.22, 0.16, 0.12), std('#6b4a2b'), -0.02, -0.04, 0));
   } else {
     g.add(barrel(0.09, 0.7, 0.55, METAL), barrel(0.14, 0.14, 0.95, DARK), barrel(0.17, 0.5, -0.05, std('#c0392b', 0.4, 0.4)), mesh(ball(0.07), new THREE.MeshBasicMaterial({ color: '#ffb020' }), 1.05, 0.08, 0));
@@ -185,4 +199,32 @@ export function droneModel(side: Side): { group: THREE.Group; rotors: THREE.Obje
   }
   group.scale.setScalar(1.15);
   return { group, rotors };
+}
+
+export function crateModel(): THREE.Group {
+  const g = new THREE.Group();
+  const wood = std('#7a6a2c', 0.8, 0.05);
+  g.add(mesh(box(0.62, 0.42, 0.62), wood, 0, 0.21, 0), mesh(box(0.66, 0.08, 0.66), DARK, 0, 0.3, 0));
+  for (let i = -1; i <= 1; i++) g.add(mesh(cyl(0.05, 0.05, 0.2), new THREE.MeshBasicMaterial({ color: '#ffd24a' }), i * 0.17, 0.52, 0));
+  return g;
+}
+
+export function tentModel(side: Side): THREE.Group {
+  const g = new THREE.Group();
+  const cloth = std(side ? '#8a4a38' : '#566b3c', 0.95, 0);
+  // двускатная палатка: два наклонных полотнища и коньковый брус
+  const slopes = [-1, 1].map((s) => {
+    const slope = mesh(box(0.08, 1.25, 1.6), s < 0 ? cloth : std(side ? '#73382c' : '#455a30', 0.95, 0), s * 0.43, 0.5, 0);
+    slope.rotation.z = s * 0.75;
+    return slope;
+  });
+  const door = mesh(box(0.45, 0.6, 0.05), DARK, 0, 0.3, side ? 0.72 : -0.72);
+  g.add(...slopes, mesh(box(0.1, 0.1, 1.75), METAL, 0, 0.96, 0), door, mesh(cyl(0.03, 0.03, 0.9), METAL, 0, 1.4, 0), mesh(box(0.5, 0.3, 0.04), TEAM[side], 0.27, 1.65, 0));
+  return g;
+}
+
+export function grenadeModel(): THREE.Group {
+  const g = new THREE.Group();
+  g.add(mesh(ball(0.2), std('#3f5a2a', 0.6, 0.4)), mesh(box(0.08, 0.14, 0.08), METAL, 0, 0.22, 0));
+  return g;
 }

@@ -1,5 +1,5 @@
 /** Самостоятельное движение фигур: бить, идти на врага, не подставляться, беречь короля. */
-import { PAWN_ROW, PIECES, Side, SIZE } from './config';
+import { PAWN_ROW, PIECES, Side, SIZE, SOLDIER } from './config';
 import { attacked, idx, Move, movesOf } from './moves';
 import type { Piece, World } from './world';
 
@@ -32,6 +32,8 @@ export function chooseAutoMove(world: World, p: Piece): Move | null {
   // на точке стоим, пока некого бить и ничего не грозит
   if (holding && !threatened && !moves.some((m) => m.capture) && world.random() < 0.85) return null;
   const toZone = zone ? world.zoneField(post) : null;
+  // солдату незачем лезть вплотную, если враг уже на мушке
+  if (p.type === 's' && !holding && !threatened && !moves.some((m) => m.capture) && world.random() < 0.7 && world.inSight(p, SOLDIER.range - 1)) return null;
   let target = enemies[0], best = Infinity;
   for (const e of enemies) {
     const d = dist(p.c, p.r, e.c, e.r);

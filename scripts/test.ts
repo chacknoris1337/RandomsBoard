@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { World } from '../src/sim/world';
 import { Bot, Difficulty } from '../src/sim/bot';
-import { ability, DOMINATION, KING_HIT, POINTS, PIECES, SIZE } from '../src/sim/config';
+import { ability, DOMINATION, KING_HIT, POINTS, WEAPONS, PIECES, SIZE } from '../src/sim/config';
 import { idx, movesOf } from '../src/sim/moves';
 import { distField } from '../src/sim/path';
 
@@ -46,23 +46,29 @@ const kings = (w: World) => [put(w, 'k', 0, 0, 0), put(w, 'k', 1, 31, 31)];
 }
 { // самоуправление
   const w = empty(); const [k] = kings(w);
-  assert.ok(!w.takeControl(0, 'control', k.id), 'не хватает очков');
+  assert.ok(!w.takeControl(0, k.id), 'не хватает очков');
   w.points[0] = 1000;
-  assert.ok(w.takeControl(0, 'control', k.id));
+  assert.ok(!w.arm(0, 'rifle'), 'без управления оружия нет');
+  assert.ok(w.takeControl(0, k.id));
   assert.ok(w.manualMove(0, 1, 1));
   assert.ok(!w.manualMove(0, 2, 2), 'пауза между ручными ходами');
-  run(w, 26);
-  assert.equal(w.control[0], null, 'управление кончается');
+  run(w, 120);
+  assert.ok(w.control[0], 'управление бессрочное');
+  w.release(0);
+  assert.equal(w.control[0], null);
 }
-for (const kind of ['gun', 'flame'] as const) { // оружие
+for (const kind of ['gun', 'flame', 'rifle'] as const) { // оружие
   const w = empty(); kings(w);
   const me = put(w, 'r', 0, 10, 10), foe = put(w, 'n', 1, 10, 14), friend = put(w, 'p', 0, 10, 12);
   w.points[0] = 1000;
-  w.takeControl(0, kind, me.id);
+  w.takeControl(0, me.id);
+  assert.ok(w.arm(0, kind));
   Object.assign(w.control[0]!, { trigger: true, aimC: 10, aimR: 14 });
-  run(w, 2);
+  run(w, 3.5);
   assert.ok(!foe.alive, `${kind} убивает`);
   assert.equal(friend.hp, PIECES.p.hp, `${kind} не ранит своих`);
+  run(w, 20);
+  assert.equal(w.control[0]!.ammo, 0, `${kind}: патроны кончаются`);
 }
 { // мина бьёт и своих, срабатывает на пролёте
   const w = empty(); kings(w);
@@ -249,6 +255,54 @@ for (const id of ['fighter', 'bomb', 'carpet'] as const) { // авиация
   assert.equal(SIZE, 32);
 }
 
+{ // ящик с патронами
+  const w = empty(); kings(w);
+  w.points[0] = 1000;
+  const me = put(w, 'r', 0, 10, 10);
+  w.crates = [{ id: 999, c: 10, r: 13 }];
+  w.takeControl(0, me.id);
+  w.arm(0, 'rifle');
+  w.control[0]!.ammo = 0;
+  run(w, 1);
+  assert.ok(w.manualMove(0, 10, 15), 'проходит через ящик');
+  assert.equal(w.control[0]!.ammo, WEAPONS.rifle.ammo);
+  assert.equal(w.crates.length, 0);
+}
+{ // граната одноразовая и взрывается с задержкой
+  const w = empty(); kings(w);
+  w.points[0] = 1000;
+  const me = put(w, 'r', 0, 10, 10), foe = put(w, 'n', 1, 10, 16);
+  w.takeControl(0, me.id);
+  w.arm(0, 'grenade');
+  Object.assign(w.control[0]!, { trigger: true, aimC: 10, aimR: 16 });
+  run(w, 1.5);
+  assert.ok(foe.alive, 'ещё не взорвалась');
+  assert.equal(w.control[0]!.weapon, null);
+  run(w, 2);
+  assert.ok(!foe.alive);
+}
+{ // палатка выпускает солдат, солдат ходит во все стороны и стреляет
+  const w = empty(); kings(w);
+  w.points[0] = 1000;
+  assert.ok(w.placeTent(0, 10, 8));
+  assert.ok(!w.placeTent(0, 12, 8), 'палатка одна');
+  run(w, 20);
+  const soldiers = w.army(0).filter((p) => p.type === 's');
+  assert.ok(soldiers.length >= 2);
+  const s = put(w, 's', 0, 20, 10);
+  assert.equal(movesOf(w.grid, s).length, 8);
+  const foe = put(w, 'n', 1, 20, 15);
+  run(w, 8);
+  assert.ok(foe.hp < foe.maxHp, 'солдат стреляет');
+  w.points[0] = 1000;
+  w.takeControl(0, s.id);
+  assert.equal(w.control[0]!.weapon, 'rifle');
+  run(w, 40);
+  assert.equal(w.tents.length, 0, 'палатка сворачивается');
+  w.damage(s, 999);
+  assert.ok(!w.fallen[0].some((f) => f.type === 's'), 'солдаты не возрождаются');
+}
+
 // бот против бота
 const used = new Set<string>();
 const durations: number[] = [];
@@ -295,5 +349,5 @@ for (const mode of ['sapper', 'domination', 'total'] as const) {
 }
 assert.ok(durations.reduce((a, b) => a + b) / durations.length >= 180, 'партии в среднем не короче трёх минут');
 console.log('способности:', [...used].join(', '));
-assert.equal(used.size, 10, 'бот пользуется всеми способностями');
+assert.equal(used.size, 9, 'бот пользуется всеми способностями');
 console.log('OK');

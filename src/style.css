@@ -13,11 +13,14 @@ button.active { border-color: #ffe23d; background: #5c4c17; }
 .king i { display: block; height: 100%; }
 .money b { font-size: 30px; color: #ffd24a; margin-right: 8px; }
 .money i { font-style: normal; }
-#abilities { display: flex; flex-direction: column; gap: 5px; }
-.ability { display: grid; grid-template-columns: 26px 1fr auto; column-gap: 8px; align-items: center; text-align: left; position: relative; overflow: hidden; }
-.ability > span { grid-row: span 2; font-size: 19px; }
+#top, #orders { display: flex; flex-direction: column; gap: 8px; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.panel { border: 1px solid #ffd24a55; border-radius: 10px; padding: 6px; background: #ffd24a10; }
+.panel[hidden] { display: none; }
+.panel-head { font-size: 12px; color: #ffd24a; margin-bottom: 4px; }
+.ability { display: grid; grid-template-columns: 22px 1fr; column-gap: 4px; align-items: center; text-align: left; position: relative; overflow: hidden; padding: 5px 6px; font-size: 12px; line-height: 1.2; }
+.ability > span { grid-row: span 2; font-size: 17px; }
 .ability em { font-style: normal; color: #ffd24a; font-weight: 700; }
-.ability small { grid-column: 2 / 4; color: #9aa5b8; font-size: 11px; line-height: 1.25; }
 .ability s { text-decoration: none; }
 .ability.poor { opacity: .5; }
 .ability u { position: absolute; left: 0; bottom: 0; height: 3px; background: #ffd24a; }
@@ -35,22 +38,7 @@ button.active { border-color: #ffe23d; background: #5c4c17; }
 .card .row { margin: 0; }
 button.primary { background: #ffd24a; color: #221a00; font-weight: 700; font-size: 16px; padding: 10px 18px; }
 button.primary:hover:not(:disabled) { background: #ffdf7a; }
-@media (max-width: 760px) {
-  body { flex-direction: column-reverse; }
-  #hud { width: 100%; height: 42%; border-right: 0; border-top: 1px solid #ffffff14; }
-  h1 { display: none; }
-}
 #hud > * { flex-shrink: 0; }
-/* на невысоких экранах описания способностей уходят в подсказки */
-@media (max-height: 950px) { .ability small { display: none; } .ability > span { grid-row: auto; } }
-/* десять способностей должны помещаться без прокрутки */
-@media (max-height: 950px) { .ability { padding: 4px 10px; } #abilities { gap: 3px; } #log { min-height: 54px; } }
-@media (max-height: 860px) {
-  #abilities { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
-  .ability { grid-template-columns: 22px 1fr; column-gap: 4px; padding: 5px 6px; font-size: 12px; line-height: 1.2; }
-  .ability > span { grid-row: span 2; font-size: 17px; }
-}
-
 /* главное меню: кнопки слева, партия ботов справа */
 #home, #demo-tag { display: none; }
 body.menu #hud, body.menu #banner { display: none; }
@@ -77,3 +65,60 @@ body.menu #demo-tag { display: block; position: absolute; top: 14px; right: 14px
 /* четыре режима должны помещаться в меню на невысоком экране */
 .home-inner nav[data-page="mode"] button { padding: 9px 16px; }
 @media (max-height: 820px) { .home-inner nav.open ~ * { display: none; } .logo { font-size: 48px; } .tagline { display: none; } }
+
+/* сенсорное управление поверх поля */
+#touch { position: fixed; z-index: 4; left: 0; right: 0; bottom: var(--dock, 16px); display: flex; justify-content: space-between; align-items: flex-end; padding: 0 14px; pointer-events: none; height: 0; }
+#touch > * { pointer-events: auto; touch-action: none; }
+#stick { position: relative; width: 120px; height: 120px; margin-top: -120px; border-radius: 50%; border: 2px solid #ffffff55; background: #0006; }
+#stick i { position: absolute; left: 36px; top: 36px; width: 44px; height: 44px; border-radius: 50%; background: #ffffffaa; }
+#stick[hidden], #fire[hidden] { display: none; }
+#fire { margin-left: auto; margin-top: -84px; width: 84px; height: 84px; border-radius: 50%; font-size: 34px; background: #b02a1ecc; border: 3px solid #ffffff88; }
+body:not(.touch) #touch, body.menu #touch { display: none; }
+
+/* телефоны: поле на весь экран, интерфейс поверх него */
+@media (max-width: 760px), (pointer: coarse) and (max-height: 600px) {
+  body:not(.menu) { display: block; }
+  body:not(.menu) #stage { position: fixed; inset: 0; }
+  body:not(.menu) #hud { position: fixed; inset: 0; z-index: 2; width: auto; padding: 0; gap: 4px; background: none; border: 0; overflow: hidden; pointer-events: none; }
+  body:not(.menu) #hud > * { pointer-events: auto; }
+  body:not(.menu) #hud > #touch { pointer-events: none; }
+  #top { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: center; background: #1a202ce6; padding: calc(4px + env(safe-area-inset-top)) 8px 4px; }
+  #top h1 { display: none; }
+  .money { text-align: right; line-height: 1.1; }
+  .money b { font-size: 22px; margin: 0; display: block; }
+  .money span { font-size: 10px; color: #9aa5b8; }
+  .king { grid-template-columns: 28px 1fr 46px; font-size: 11px; }
+  .king div { height: 7px; }
+  body:not(.menu) #tools { order: 1; margin: 0; padding: 0 6px; justify-content: flex-end; flex-wrap: nowrap; }
+  #tools span { display: none; }
+  #tools button { min-width: 40px; min-height: 36px; background: #2a3344d0; }
+  #status { order: 2; min-height: 0; align-self: flex-start; margin: 0 6px; padding: 5px 8px; background: #1a202cd0; font-size: 11px; max-width: 70%; }
+  #status button { padding: 8px 12px; }
+  #log { display: none; }
+  #orders { order: 3; margin-top: auto; gap: 4px; background: #1a202ce6; padding: 5px 5px calc(5px + env(safe-area-inset-bottom)); max-height: 55%; overflow-y: auto; }
+  #abilities { grid-template-columns: repeat(6, 1fr); }
+  .panel .grid { grid-template-columns: repeat(4, 1fr); }
+  .ability { display: flex; flex-direction: column; justify-content: center; gap: 1px; min-height: 52px; padding: 4px 1px; text-align: center; font-size: 10px; min-width: 0; }
+  .ability > span { font-size: 20px; line-height: 1.1; }
+  .ability b { font-weight: 500; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .ability b i { display: none; }
+  #banner { top: 96px; font-size: 20px; }
+}
+.ability b i { font-style: normal; }
+
+/* телефон горизонтально: высоты мало — приказы в одну строку, без подписей */
+@media (pointer: coarse) and (max-height: 500px) {
+  body:not(.menu) #top { grid-template-columns: 1fr auto; padding-top: 2px; padding-bottom: 2px; }
+  .money b { display: inline; font-size: 18px; margin-right: 6px; }
+  body:not(.menu) #orders { flex-direction: row; justify-content: center; align-items: stretch; }
+  .panel { padding: 2px 4px; }
+  .panel-head { font-size: 10px; margin: 0; }
+  #abilities, .panel .grid { grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: 50px; }
+  .ability { min-height: 40px; }
+  .ability b { display: none; }
+  .ability > span { font-size: 16px; }
+  body:not(.menu) #status { align-self: center; max-width: 46%; text-align: center; }
+  #stick { width: 104px; height: 104px; margin-top: -104px; }
+  #stick i { left: 28px; top: 28px; }
+  #fire { width: 70px; height: 70px; margin-top: -70px; }
+}

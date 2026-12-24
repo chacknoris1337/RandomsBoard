@@ -2,23 +2,35 @@
 <html lang="ru">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#121722" />
+    <meta name="mobile-web-app-capable" content="yes" />
     <title>Шахматный фронт</title>
   </head>
   <body>
     <aside id="hud">
-      <h1>♞ Шахматный фронт</h1>
-      <div id="kings"></div>
-      <div class="money"><b id="points">0</b><span>очков · бот <i id="botpoints">0</i></span></div>
-      <div id="abilities"></div>
+      <div id="top">
+        <h1>♞ Шахматный фронт</h1>
+        <div id="kings"></div>
+        <div class="money"><b id="points">0</b><span>очков · бот <i id="botpoints">0</i></span></div>
+      </div>
+      <div id="orders">
+        <div id="weapons" class="panel" hidden><div class="panel-head" id="weapons-head">Оружие</div><div class="grid" id="weapon-items"></div></div>
+        <div id="radio" class="panel" hidden><div class="panel-head">📻 Рация: кого вызвать?</div><div class="grid" id="radio-items"></div></div>
+        <div class="grid" id="abilities"></div>
+      </div>
       <div id="status"></div>
       <ul id="log"></ul>
-      <div class="row">
-        <button id="pause">⏸ Пауза</button>
-        <button id="follow">🎥 Следить</button>
-        <button id="mute">🔊</button>
-        <button id="restart">↻ Заново</button>
-        <button id="menu">☰ Меню</button>
+      <div class="row" id="tools">
+        <button id="pause" title="Пауза">⏸<span> Пауза</span></button>
+        <button id="follow" title="Следить камерой">🎥<span> Следить</span></button>
+        <button id="mute" title="Звук">🔊</button>
+        <button id="restart" title="Заново">↻<span> Заново</span></button>
+        <button id="menu" title="Меню">☰<span> Меню</span></button>
+      </div>
+      <div id="touch">
+        <div id="stick" hidden><i></i></div>
+        <button id="fire" hidden>🔥</button>
       </div>
     </aside>
     <section id="home">
@@ -50,14 +62,18 @@
           <ul>
             <li><b>Цель:</b> уничтожить короля врага. Синие кольца — вы, красные — бот.</li>
             <li>Фигуры воюют сами. Павшие постепенно возвращаются в тыл, кроме короля.</li>
-            <li>Ходы (+1), взятия и шахи дают очки. Тратьте их на способности клавишами 1–9 и 0.</li>
+            <li>Ходы, взятия и шахи дают очки. Способности — клавиши 1–5.</li>
+            <li><b>📻 Рация (6):</b> вызов истребителя, бомбардировщиков и танка.</li>
+            <li><b>Палатка (5):</b> из неё выходят солдаты — ходят на клетку в любую сторону и стреляют из ружей.</li>
             <li>После каждого хода фигура перезаряжается — это белая дуга под ней.</li>
             <li><b>Сапёр:</b> закрытые клетки могут скрывать мину; цифра — сколько мин вокруг. Взрывы расчищают поле.</li>
             <li><b>Захват точек:</b> оставьте фигуры в области, чтобы захватить её. Каждая ваша точка даёт 1 очко в секунду, нужно 400. Короли здесь возрождаются.</li>
             <li><b>Тотальная война:</b> по три полка с каждой стороны и очень прочные короли.</li>
             <li><b>Камни</b> не пройти: фигуры и танк обходят их, пули в них вязнут. Авиация и дрон летают поверх.</li>
-            <li><b>Дрон (0):</b> ведите WASD, стрелками или кликом; пробел — взрыв.</li>
-            <li><b>Управление фигурой:</b> клик по зелёной клетке. С оружием: левая кнопка или пробел — огонь, правая — ход.</li>
+            <li><b>Дрон (4):</b> ведите WASD, стрелками или кликом; пробел — взрыв.</li>
+            <li><b>Самоуправление:</b> фигура ваша, пока жива (X — отпустить). Ход — клик по зелёной клетке.</li>
+            <li><b>Оружие (7–0):</b> ружьё, автомат, огнемёт, граната. Левая кнопка или пробел — огонь, правая — ход. Патроны пополняются из жёлтых ящиков на поле.</li>
+            <li><b>На телефоне:</b> джойстик — ход или полёт дрона, кнопка 🔥 — огонь по ближайшему врагу, тап по полю — выстрел в точку, два пальца — масштаб и сдвиг.</li>
             <li><b>Камера:</b> тянуть мышью — вращать, колесо — масштаб, WASD — двигать, Q/E — крутить, R — общий вид, F — слежение.</li>
             <li>X — отпустить фигуру, P — пауза.</li>
           </ul>

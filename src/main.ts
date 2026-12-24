@@ -1,8 +1,8 @@
 import './style.css';
-import { Overlay, View } from './render/view';
-import { ABILITIES, ability, AbilityId, DOMINATION, ModeId, MODES, PIECES, Side, SIZE } from './sim/config';
+import { Overlay, TOUCH, View } from './render/view';
+import { ABILITIES, ability, AbilityDef, AbilityId, DOMINATION, GRENADE, ModeId, MODES, PIECES, RIFLE, Side, SIZE, WeaponId, WEAPONS } from './sim/config';
 import { Bot, Difficulty } from './sim/bot';
-import { ControlKind, GameEvent, World } from './sim/world';
+import { GameEvent, World } from './sim/world';
 import { play, sound, unlockSound } from './ui/sound';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -22,8 +22,13 @@ let firing = { mouse: false, key: false };
 const keys = new Set<string>();
 const log: string[] = [];
 
-const isControl = (id: AbilityId): id is ControlKind => id === 'control' || id === 'gun' || id === 'flame';
-const armed = () => !!world.control[0] && world.control[0].kind !== 'control';
+const armed = () => !!world.control[0]?.weapon;
+/** открыта ли рация */
+let radioOpen = false;
+/** короткий выстрел по тапу на сенсорном экране */
+let tapFire = 0;
+let stick = { x: 0, y: 0 };
+let fireHeld = false;
 
 function say(text: string) {
   log.unshift(text);
@@ -38,32 +43,74 @@ function banner(text: string) {
   bannerTimer = 1.6;
 }
 
-// ───────────── кнопки способностей ─────────────
+// ───────────── кнопки способностей, рация и оружие ─────────────
 
-const buttons = ABILITIES.map((a, i) => {
+function makeButton(parent: string, icon: string, key: string, name: string, cost: string, title: string, onclick: () => void) {
   const b = document.createElement('button');
   b.className = 'ability';
-  b.innerHTML = `<span>${a.icon}</span><b>${(i + 1) % 10}. <s>${a.id === 'control' ? 'Само\u00adуправление' : a.name}</s></b><em>${a.cost}</em><small>${a.desc}</small><u></u>`;
-  b.title = a.desc;
-  b.onclick = () => choose(a.id);
-  $('abilities').append(b);
+  b.innerHTML = `<span>${icon}</span><b><i>${key}. </i><s>${name}</s></b><em>${cost}</em><u></u>`;
+  b.title = title;
+  b.onclick = onclick;
+  $(parent).append(b);
   return b;
+}
+
+const main = ABILITIES.filter((a) => !a.radio);
+const calls = ABILITIES.filter((a) => a.radio);
+const buttons = new Map<AbilityId, HTMLButtonElement>();
+for (const [i, a] of main.entries())
+  buttons.set(a.id, makeButton('abilities', a.icon, String(i + 1), a.id === 'control' ? 'Само\u00adуправление' : a.name, String(a.cost), a.desc, () => choose(a.id)));
+const radioButton = makeButton('abilities', '📻', String(main.length + 1), 'Рация', 'вызов', 'Вызвать самолёт или танк', toggleRadio);
+for (const [i, a] of calls.entries()) buttons.set(a.id, makeButton('radio-items', a.icon, String(i + 1), a.name, String(a.cost), a.desc, () => choose(a.id)));
+
+const WEAPON_IDS = Object.keys(WEAPONS) as WeaponId[];
+const WEAPON_KEYS = ['7', '8', '9', '0'];
+const weaponButtons = WEAPON_IDS.map((id, i) => {
+  const w = WEAPONS[id];
+  return makeButton('weapon-items', w.icon, WEAPON_KEYS[i], w.name, String(w.cost), w.desc, () => arm(id));
 });
+
+function toggleRadio() {
+  if (!running || paused || world.over) return;
+  radioOpen = !radioOpen;
+  if (pending && ability(pending).radio) pending = null;
+  if (radioOpen) play('radio');
+}
+
+function arm(id: WeaponId) {
+  if (!running || paused || world.over || !world.control[0]) return;
+  if (!world.arm(0, id)) return say(`Нужно ${WEAPONS[id].cost} очков`);
+  play('buy');
+  say(`Выдано: ${WEAPONS[id].icon} ${WEAPONS[id].name}`);
+}
+
+const needsCell = (id: AbilityId) => id === 'mine' || id === 'tent' || id === 'bomb' || id === 'carpet';
+
+function why(a: AbilityDef) {
+  if (world.points[0] < a.cost) return `Нужно ${a.cost} очков`;
+  if (a.id === 'reserve' && !world.nextRevive(0)) return 'Пока некого возрождать';
+  if (a.id === 'tent' && world.tents.some((t) => t.side === 0)) return 'Ваша палатка уже стоит';
+  return 'Пока недоступно';
+}
 
 function choose(id: AbilityId) {
   if (!running || paused || world.over) return;
   if (pending === id) return void (pending = null);
   // повторное нажатие на дрон — взрыв
   if (id === 'drone' && world.drone(0)) return void world.detonateDrone(0);
-  if (!world.canUse(0, id)) return say(world.points[0] < ability(id).cost ? `Нужно ${ability(id).cost} очков` : id === 'reserve' && !world.nextRevive(0) ? 'Пока некого возрождать' : 'Пока недоступно');
-  // этим способностям не нужна цель на доске
-  if (id === 'fighter' || id === 'tank' || id === 'reserve' || id === 'drone') {
-    pending = null;
-    if (id === 'fighter') world.callFighter(0);
-    else if (id === 'tank') world.callTank(0);
-    else if (id === 'drone') world.callDrone(0);
-    else world.revive(0);
-  } else pending = id;
+  if (!world.canUse(0, id)) return say(why(ability(id)));
+  if (needsCell(id) || id === 'control') {
+    pending = id;
+    // на телефоне панель рации закрывает поле
+    radioOpen = false;
+    return;
+  }
+  pending = null;
+  radioOpen = false;
+  if (id === 'fighter') world.callFighter(0);
+  else if (id === 'tank') world.callTank(0);
+  else if (id === 'drone') world.callDrone(0);
+  else world.revive(0);
 }
 
 // ───────────── мышь и клавиатура ─────────────
@@ -90,12 +137,12 @@ function tryMove(x: number, y: number) {
   return !!cell && world.manualMove(0, cell.c, cell.r);
 }
 
-function click(x: number, y: number) {
+function click(x: number, y: number, touch = false) {
   if (pending) {
-    if (isControl(pending)) {
+    if (pending === 'control') {
       const p = ownPieceAt(x, y);
       if (!p) return say('Кликните по своей фигуре');
-      if (world.takeControl(0, pending, p.id)) {
+      if (world.takeControl(0, p.id)) {
         say(`Вы управляете: ${PIECES[p.type].name.toLowerCase()}`);
         pending = null;
       }
@@ -105,12 +152,19 @@ function click(x: number, y: number) {
     if (!cell) return;
     if (pending === 'mine') {
       if (!world.placeMine(0, cell.c, cell.r)) return say('Мину можно ставить на пустую клетку своей половины');
+    } else if (pending === 'tent') {
+      if (!world.placeTent(0, cell.c, cell.r)) return say('Палатку можно ставить на пустую клетку своей половины');
     } else if (!world.callBomber(0, pending as 'bomb' | 'carpet', cell.c, cell.r)) return;
     pending = null;
     return;
   }
-  if (!armed() && tryMove(x, y)) return;
+  if (tryMove(x, y)) return;
   if (!armed()) sendDrone(x, y);
+  else if (touch) {
+    // тап мимо клеток для хода — выстрел в эту точку
+    const aim = view.aim(x, y), ctl = world.control[0]!;
+    if (aim) { ctl.aimC = aim.c; ctl.aimR = aim.r; tapFire = 0.3; }
+  }
 }
 
 function sendDrone(x: number, y: number) {
@@ -118,47 +172,116 @@ function sendDrone(x: number, y: number) {
   if (p) world.sendDrone(0, p.c, p.r);
 }
 
-let down: { x: number; y: number; button: number } | null = null;
+let down: { x: number; y: number; button: number; id: number } | null = null;
+const touches = new Set<number>();
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 canvas.addEventListener('pointerdown', (e) => {
   unlockSound();
+  if (e.pointerType === 'touch') {
+    touches.add(e.pointerId);
+    // два пальца — это камера, а не тап
+    if (touches.size > 1) return void (down = null);
+  }
   pointer = { x: e.clientX, y: e.clientY };
-  down = { ...pointer, button: e.button };
-  if (running && !paused && !pending && armed() && e.button === 0) {
-    // на сенсорном экране тап по подсвеченной клетке — ход, иначе огонь
-    if (e.pointerType === 'touch' && tryMove(e.clientX, e.clientY)) return void (down = null);
+  down = { ...pointer, button: e.button, id: e.pointerId };
+  if (running && !paused && !pending && armed() && e.button === 0 && e.pointerType !== 'touch') {
     if (e.shiftKey) tryMove(e.clientX, e.clientY);
     else firing.mouse = true;
   }
 });
 addEventListener('pointerup', (e) => {
+  touches.delete(e.pointerId);
   const shot = firing.mouse;
-  if (e.button === 0) firing.mouse = false;
-  if (!down || !running || paused || world.over || e.target !== canvas) return;
-  const still = Math.hypot(e.clientX - down.x, e.clientY - down.y) < 7;
-  if (still && down.button === 0 && !shot) click(e.clientX, e.clientY);
+  if (e.button === 0 && e.pointerType !== 'touch') firing.mouse = false;
+  if (!down || down.id !== e.pointerId || !running || paused || world.over || e.target !== canvas) return;
+  const touch = e.pointerType === 'touch';
+  const still = Math.hypot(e.clientX - down.x, e.clientY - down.y) < (touch ? 14 : 7);
+  if (still && down.button === 0 && !shot) click(e.clientX, e.clientY, touch);
   if (down.button === 2 && still) {
     if (pending) pending = null;
     else if (!tryMove(e.clientX, e.clientY)) sendDrone(e.clientX, e.clientY);
   }
   down = null;
 });
-addEventListener('pointercancel', () => (firing.mouse = false));
-addEventListener('blur', () => { firing = { mouse: false, key: false }; keys.clear(); });
+addEventListener('pointercancel', (e) => { touches.delete(e.pointerId); firing.mouse = false; });
+
+// ───────────── джойстик и кнопка огня ─────────────
+
+const knob = $('stick').querySelector('i')!;
+let stickPointer: number | null = null;
+function moveStick(e: PointerEvent) {
+  const box = $('stick').getBoundingClientRect();
+  let x = (e.clientX - box.left) / box.width * 2 - 1, y = (e.clientY - box.top) / box.height * 2 - 1;
+  const k = Math.max(1, Math.hypot(x, y));
+  x /= k;
+  y /= k;
+  stick = { x, y };
+  knob.style.transform = `translate(${x * 38}px, ${y * 38}px)`;
+}
+function dropStick() {
+  stickPointer = null;
+  stick = { x: 0, y: 0 };
+  knob.style.transform = '';
+}
+$('stick').addEventListener('pointerdown', (e) => { stickPointer = e.pointerId; $('stick').setPointerCapture(e.pointerId); moveStick(e); });
+$('stick').addEventListener('pointermove', (e) => { if (e.pointerId === stickPointer) moveStick(e); });
+$('stick').addEventListener('pointerup', dropStick);
+$('stick').addEventListener('pointercancel', dropStick);
+$('stick').addEventListener('lostpointercapture', dropStick);
+$('fire').addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  unlockSound();
+  if (world.drone(0)) world.detonateDrone(0);
+  else { fireHeld = true; $('fire').setPointerCapture(e.pointerId); }
+});
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) $('fire').addEventListener(type, () => (fireHeld = false));
+
+/** джойстик ведёт фигуру: из доступных ходов выбираем самый короткий в нужную сторону */
+function stickMove() {
+  const p = world.controlled(0);
+  if (!p || Math.hypot(stick.x, stick.y) < 0.45) return;
+  const dir = view.screenToBoard(stick.x, -stick.y);
+  const len = Math.hypot(dir.x, dir.y);
+  let best: { c: number; r: number } | null = null, top = 0.8;
+  for (const m of world.manualMoves(0)) {
+    const dx = m.c - p.c, dy = m.r - p.r, d = Math.hypot(dx, dy);
+    const score = (dx * dir.x + dy * dir.y) / (d * len) - d * 0.01;
+    if (score > top) { top = score; best = m; }
+  }
+  if (best) world.manualMove(0, best.c, best.r);
+}
+
+/** кнопка огня сама наводится на ближайшего врага */
+function autoAim() {
+  const ctl = world.control[0], p = world.controlled(0);
+  if (!ctl || !p) return;
+  const range = ctl.weapon === 'grenade' ? GRENADE.range + 1 : RIFLE.range;
+  const t = world.inSight(p, range);
+  if (t) { ctl.aimC = t.x; ctl.aimR = t.y; }
+}
+
+addEventListener('blur', () => { firing = { mouse: false, key: false }; keys.clear(); touches.clear(); fireHeld = false; dropStick(); });
 canvas.addEventListener('pointermove', (e) => (pointer = { x: e.clientX, y: e.clientY }));
 
 addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || view.demo) return;
   keys.add(e.code);
-  const n = e.key === '0' ? 10 : Number(e.key);
-  if (n >= 1 && n <= ABILITIES.length && !e.repeat) choose(ABILITIES[n - 1].id);
+  if (!e.repeat) {
+    const n = Number(e.key);
+    const w = WEAPON_KEYS.indexOf(e.key);
+    // с открытой рацией цифры 1–4 — это вызовы
+    if (radioOpen && n >= 1 && n <= calls.length) choose(calls[n - 1].id);
+    else if (n >= 1 && n <= main.length) choose(main[n - 1].id);
+    else if (n === main.length + 1) toggleRadio();
+    else if (w >= 0) arm(WEAPON_IDS[w]);
+  }
   if (e.code.startsWith('Arrow')) e.preventDefault();
   if (e.code === 'Space' || e.code === 'Enter') {
     e.preventDefault();
     if (running && !paused && world.drone(0)) { if (!e.repeat) world.detonateDrone(0); }
     else if (e.code === 'Space') firing.key = true;
   }
-  if (e.code === 'Escape') pending ? (pending = null) : togglePause();
+  if (e.code === 'Escape') pending || radioOpen ? ((pending = null), (radioOpen = false)) : togglePause();
   if (e.code === 'KeyP') togglePause();
   if (e.code === 'KeyF') toggleFollow();
   if (e.code === 'KeyR') view.resetCamera();
@@ -222,6 +345,7 @@ function showMenu() {
   $('modal').classList.remove('open');
   $('banner').classList.remove('show');
   document.body.classList.add('menu');
+  view.dock = 0;
   page('main');
   $('demo-tag').textContent = `⏩ ×4 · ${MODES[mode].name.toLowerCase()}`;
   view.resize();
@@ -239,6 +363,8 @@ function start(chosen: Difficulty) {
   bot = new Bot(world, 1, level);
   view.reset();
   pending = null;
+  radioOpen = false;
+  tapFire = 0;
   paused = false;
   running = true;
   acc = 0;
@@ -293,6 +419,9 @@ function onEvent(e: GameEvent) {
   view.handle(e, world);
   switch (e.type) {
     case 'shot': play('shot'); break;
+    case 'throw': play('capture'); break;
+    case 'ammo': if (e.side === 0) { play('buy'); say('📦 Патроны пополнены'); } break;
+    case 'tentdown': play('boom'); say(`${e.tent.side ? 'Палатка бота' : 'Ваша палатка'} уничтожена`); break;
     case 'flame': play('flame'); break;
     case 'explosion': play('boom'); break;
     case 'capture': play('capture'); break;
@@ -311,8 +440,9 @@ function onEvent(e: GameEvent) {
       break;
     case 'ability': {
       const a = ability(e.id);
-      play('buy');
-      say(`${e.side ? 'Бот' : 'Вы'}: ${a.icon} ${a.name}`);
+      play(a.radio ? 'radio' : 'buy');
+      say(`${e.side ? 'Бот' : 'Вы'}: ${a.radio ? '📻 ' : ''}${a.icon} ${a.name}`);
+      if (!e.side && a.radio) banner(`📻 Приём! ${a.name} — выполняю`);
       // мины бота — секрет, об остальном предупреждаем
       if (e.side && e.id !== 'mine' && e.id !== 'control') banner(`Бот: ${a.name}!`);
       break;
@@ -336,31 +466,54 @@ function hud() {
     const k = world.king(s);
     return `<div class="king"><span>${s ? 'Бот' : 'Вы'}</span><div><i style="width:${k ? (100 * k.hp) / k.maxHp : 0}%;background:${s ? '#ff5340' : '#3fa9ff'}"></i></div><span>♚${k ? Math.ceil(k.hp) : 0}</span></div>`;
   }).join('');
-  ABILITIES.forEach((a, i) => {
-    const cd = world.cooldowns[0][a.id] ?? 0;
-    buttons[i].classList.toggle('poor', !world.canUse(0, a.id));
-    buttons[i].classList.toggle('active', pending === a.id);
-    buttons[i].querySelector('em')!.textContent = cd ? `⏳${Math.ceil(cd)}` : String(a.cost);
+  const paint = (b: HTMLButtonElement, cost: number, ok: boolean, on: boolean) => {
+    b.classList.toggle('poor', !ok);
+    b.classList.toggle('active', on);
+    b.querySelector('u')!.style.width = `${Math.min(100, (100 * world.points[0]) / cost)}%`;
+  };
+  for (const a of ABILITIES) {
+    const b = buttons.get(a.id)!, cd = world.cooldowns[0][a.id] ?? 0;
+    paint(b, a.cost, world.canUse(0, a.id), pending === a.id);
+    b.querySelector('em')!.textContent = cd ? `⏳${Math.ceil(cd)}` : String(a.cost);
     if (a.id === 'drone') {
       const flying = !!world.drone(0);
-      buttons[i].querySelector('s')!.textContent = flying ? 'Взорвать!' : a.name;
-      if (flying) buttons[i].classList.remove('poor');
+      b.querySelector('s')!.textContent = flying ? 'Взорвать!' : a.name;
+      if (flying) b.classList.remove('poor');
     }
     if (a.id === 'reserve') {
       const next = world.nextRevive(0);
-      buttons[i].querySelector('s')!.textContent = next ? `${a.name}: ${PIECES[next.type].name.toLowerCase()}` : a.name;
+      b.querySelector('s')!.textContent = next ? `${a.name}: ${PIECES[next.type].name.toLowerCase()}` : a.name;
     }
-    buttons[i].querySelector('u')!.style.width = `${Math.min(100, (100 * world.points[0]) / a.cost)}%`;
-  });
+  }
+  radioButton.classList.toggle('active', radioOpen);
+  $('radio').hidden = !radioOpen;
   const ctl = world.control[0], p = world.controlled(0), drone = world.drone(0);
+  $('weapons').hidden = !ctl || radioOpen;
+  if (ctl) {
+    WEAPON_IDS.forEach((id, i) => paint(weaponButtons[i], WEAPONS[id].cost, world.canArm(0, id), ctl.weapon === id));
+    const w = ctl.weapon;
+    $('weapons-head').textContent = !w ? 'Выдайте фигуре оружие' : w === 'flame' ? `${WEAPONS[w].icon} топливо: ${ctl.ammo.toFixed(1)} с` : `${WEAPONS[w].icon} патроны: ${ctl.ammo} / ${WEAPONS[w].ammo}`;
+  }
+  document.body.classList.toggle('touch', TOUCH);
+  $('stick').hidden = !running || !(drone || ctl);
+  $('fire').hidden = !running || !(drone || armed());
+  $('fire').textContent = drone ? '💥' : '🔥';
+  const phone = matchMedia('(max-width: 760px), (pointer: coarse) and (max-height: 600px)').matches;
+  view.dock = phone ? $('orders').offsetHeight : 0;
+  document.documentElement.style.setProperty('--dock', `${phone ? view.dock + 14 : 16}px`);
+
   let text: string;
   if (drone && !pending) {
-    text = `🛸 Дрон: ещё ${Math.ceil(drone.left)} с<br>WASD/стрелки или клик — лететь<br><button id="boom">💥 Взорвать (пробел)</button>`;
+    text = `🛸 Дрон: ещё ${Math.ceil(drone.left)} с<br>${TOUCH ? 'джойстик или тап — лететь' : 'WASD/стрелки или клик — лететь'}<br><button id="boom">💥 Взорвать</button>`;
   } else if (pending) {
-    text = isControl(pending) ? 'Выберите свою фигуру (Esc — отмена)' : pending === 'mine' ? 'Клик по пустой клетке своей половины' : 'Выберите точку удара';
+    text = pending === 'control' ? 'Выберите свою фигуру' : pending === 'mine' || pending === 'tent' ? 'Выберите пустую клетку своей половины' : 'Выберите точку удара';
+    text += '<br><button id="cancel">Отмена</button>';
   } else if (ctl && p) {
-    const how = ctl.kind === 'control' ? 'Клик по зелёной клетке — ход' : 'ЛКМ/пробел — огонь, ПКМ или Shift+клик — ход';
-    text = `${ability(ctl.kind).icon} ${PIECES[p.type].name}: ещё ${Math.ceil(ctl.left)} с<br>${how}<br><button id="release">Отпустить (X)</button>`;
+    const how = TOUCH
+      ? (ctl.weapon ? 'Джойстик — ход, 🔥 или тап — огонь' : 'Джойстик или тап — ход')
+      : (ctl.weapon ? 'ЛКМ/пробел — огонь, ПКМ или Shift+клик — ход' : 'Клик по зелёной клетке — ход');
+    const empty = ctl.weapon && ctl.ammo <= 0 ? '<br><b>Нет патронов — ищите жёлтый ящик!</b>' : '';
+    text = `🎮 ${PIECES[p.type].name}<br>${how}${empty}<br><button id="release">Отпустить${TOUCH ? '' : ' (X)'}</button>`;
   } else text = `⏱ ${clock(world.time)} из ${clock(world.rules.timeLimit)}<br>Фигуры: вы ${world.army(0).length} · бот ${world.army(1).length}`;
   const next = world.respawn(0);
   if (next && !pending) text += `<br>🔄 ${PIECES[next.type].name} вернётся через ${Math.ceil(next.left)} с`;
@@ -368,17 +521,21 @@ function hud() {
     $('status').innerHTML = statusHtml = text;
     const release = document.getElementById('release');
     if (release) release.onclick = () => world.release(0);
+    const cancel = document.getElementById('cancel');
+    if (cancel) cancel.onclick = () => (pending = null);
     const boom = document.getElementById('boom');
     if (boom) boom.onclick = () => world.detonateDrone(0);
   }
 }
 
 function overlay(): Overlay {
-  const o: Overlay = { moves: world.manualMoves(0), selected: world.control[0]?.id, pickOwn: !!pending && isControl(pending) };
-  if (pending && !isControl(pending)) {
+  const o: Overlay = { moves: world.manualMoves(0), selected: world.control[0]?.id, pickOwn: pending === 'control' };
+  const ctl = world.control[0];
+  if (!pending && ctl?.weapon === 'grenade') o.cursor = { c: ctl.aimC, r: ctl.aimR, kind: 'grenade', ok: true };
+  if (pending && needsCell(pending)) {
     const cell = cellAt(pointer.x, pointer.y);
     if (cell && cell.c >= 0 && cell.r >= 0 && cell.c < SIZE && cell.r < SIZE)
-      o.cursor = { ...cell, kind: pending === 'mine' ? 'cell' : (pending as 'bomb' | 'carpet'), ok: pending !== 'mine' || world.canPlaceMine(0, cell.c, cell.r) };
+      o.cursor = { ...cell, kind: pending === 'mine' || pending === 'tent' ? 'cell' : (pending as 'bomb' | 'carpet'), ok: pending === 'mine' ? world.canPlaceMine(0, cell.c, cell.r) : pending !== 'tent' || world.canPlaceTent(0, cell.c, cell.r) };
   }
   return o;
 }
@@ -406,17 +563,24 @@ view.renderer.setAnimationLoop((now) => {
   const ahead = +(keys.has('KeyW') || keys.has('ArrowUp')) - +(keys.has('KeyS') || keys.has('ArrowDown'));
   // пока в воздухе дрон, те же клавиши ведут его, а не камеру
   if (world.drone(0)) {
-    const d = view.screenToBoard(right, ahead);
+    const d = view.screenToBoard(right || stick.x, ahead || -stick.y);
     world.steerDrone(0, d.x, d.y);
-  } else view.pan(right * move, ahead * move);
+  } else {
+    view.pan(right * move, ahead * move);
+    if (running && !paused) stickMove();
+  }
   view.rotate((+keys.has('KeyE') - +keys.has('KeyQ')) * dt * 1.8);
-  view.setArmed(armed());
+  view.setArmed(armed() && !TOUCH);
 
   const ctl = world.control[0];
   if (ctl) {
-    ctl.trigger = !pending && (firing.mouse || firing.key);
-    const aim = view.aim(pointer.x, pointer.y);
-    if (aim) { ctl.aimC = aim.c; ctl.aimR = aim.r; }
+    ctl.trigger = !pending && (firing.mouse || firing.key || fireHeld || tapFire > 0);
+    tapFire -= dt;
+    if (fireHeld) autoAim();
+    else if (!TOUCH) {
+      const aim = view.aim(pointer.x, pointer.y);
+      if (aim) { ctl.aimC = aim.c; ctl.aimR = aim.r; }
+    }
   }
   // после конца партии или на паузе мир стоит
   if (running && !paused) {

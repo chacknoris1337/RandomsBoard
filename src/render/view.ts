@@ -1,15 +1,17 @@
 /** Рисует World: каждый кадр синхронизирует сцену с симуляцией и проигрывает эффекты событий. */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { BOMB, CARPET, DOMINATION, DRONE, FIGHTER, FLAME, PAWN_ROW, Side, SIZE, TANK } from '../sim/config';
+import { BOMB, CARPET, DOMINATION, DRONE, FIGHTER, FLAME, GRENADE, PAWN_ROW, Side, SIZE, TANK, TENT } from '../sim/config';
 import type { Move } from '../sim/moves';
 import { GameEvent, Piece, World } from '../sim/world';
-import { bombModel, droneModel, rockModel, mineModel, pieceModel, planeModel, SIDE_COLOR, tankModel, weaponModel } from './models';
+import { bombModel, crateModel, droneModel, grenadeModel, rockModel, tentModel, mineModel, pieceModel, planeModel, SIDE_COLOR, tankModel, weaponModel } from './models';
 import { Particles } from './particles';
 
 export const wx = (c: number) => c - (SIZE - 1) / 2;
 export const wz = (r: number) => (SIZE - 1) / 2 - r;
 const AIM_HEIGHT = 0.6;
+/** на телефонах экономим: меньше пикселей, теней и частиц */
+export const TOUCH = matchMedia('(pointer: coarse)').matches;
 const rnd = (a = 1) => (Math.random() - 0.5) * 2 * a;
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
@@ -17,7 +19,7 @@ export interface Overlay {
   /** клетки, куда может пойти управляемая фигура */
   moves: Move[];
   selected?: number;
-  cursor?: { c: number; r: number; kind: 'cell' | 'bomb' | 'carpet'; ok: boolean };
+  cursor?: { c: number; r: number; kind: 'cell' | 'bomb' | 'carpet' | 'grenade'; ok: boolean };
   pickOwn: boolean;
 }
 
@@ -52,6 +54,19 @@ export class View {
   private scorches: { mesh: THREE.Mesh; t: number }[] = [];
   private lights: THREE.PointLight[] = [];
   private shake = 0;
+  /** высота нижней панели телефона: центр кадра поднимаем над ней */
+  dock = 0;
+  private lift = 0;
+
+  private liftView() {
+    const { clientWidth: w, clientHeight: h } = this.renderer.domElement;
+    this.lift += (this.dock / 2 - this.lift) * 0.12;
+    if (this.lift > 0.5) this.camera.setViewOffset(w, h, 0, this.lift, w, h);
+    else if (this.camera.view?.enabled) this.camera.clearViewOffset();
+  }
+  private tents = new Map<number, THREE.Group>();
+  private crates = new Map<number, THREE.Group>();
+  private grenades = new Map<number, THREE.Group>();
   private board = new THREE.Group();
   private boardSize = 0;
   private sun!: THREE.DirectionalLight;
@@ -79,7 +94,7 @@ export class View {
   private followed: number | null = null;
 
   constructor(private host: HTMLElement) {
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, TOUCH ? 1.5 : 2));
     this.renderer.shadowMap.enabled = true;
     host.appendChild(this.renderer.domElement);
     this.scene.background = new THREE.Color('#121722');
@@ -87,13 +102,13 @@ export class View {
     const sun = new THREE.DirectionalLight('#fff1d8', 1.9);
     sun.position.set(-14, 30, 16);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.mapSize.set(TOUCH ? 1024 : 2048, TOUCH ? 1024 : 2048);
     Object.assign(sun.shadow.camera, { left: -26, right: 26, top: 26, bottom: -26, far: 90 });
     this.sun = sun;
     this.scene.add(sun, this.board);
     this.buildBoard();
     this.scene.add(this.rocks);
-    this.fx = new Particles(this.scene, 2600);
+    this.fx = new Particles(this.scene, TOUCH ? 900 : 2600);
 
     this.tracers = new THREE.InstancedMesh(new THREE.BoxGeometry(0.8, 0.07, 0.07), new THREE.MeshBasicMaterial({ color: '#ffe680' }), 300);
     this.tracers.frustumCulled = false;
@@ -240,6 +255,12 @@ export class View {
     const z = big ? wz(PAWN_ROW) - 14 : 1;
     this.controls.target.set(0, 0, z);
     this.camera.position.set(0, (big ? 42 : 33) * narrow, z + (big ? 34 : 26) * narrow);
+    // телефон в вертикали: всё поле не влезет по ширине — смотрим на свою армию крупнее
+    if (this.camera.aspect < 0.8) {
+      const near = wz(PAWN_ROW) - 9;
+      this.controls.target.set(0, 0, near);
+      this.camera.position.set(0, 40, near + 27);
+    }
     this.controls.maxDistance = SIZE > 32 ? 170 : 90;
     this.controls.update();
   }
@@ -559,6 +580,35 @@ export class View {
     });
   }
 
+  private syncItems(world: World) {
+    this.syncMap(world.tents, this.tents, (t) => {
+      const g = tentModel(t.side);
+      const bar = new THREE.Sprite(new THREE.SpriteMaterial({ color: SIDE_COLOR[t.side], depthTest: false }));
+      bar.position.y = 2.2;
+      bar.renderOrder = 11;
+      bar.name = 'bar';
+      g.add(bar);
+      g.position.set(wx(t.c), 0, wz(t.r));
+      return g;
+    }, (t, g) => g.getObjectByName('bar')!.scale.set(1.6 * Math.max(0, t.hp / TENT.hp), 0.14, 1));
+    this.syncMap(world.crates, this.crates, (q) => {
+      const g = crateModel();
+      g.position.set(wx(q.c), 0, wz(q.r));
+      return g;
+    }, (q, g) => {
+      g.rotation.y = this.time * 0.8 + q.id;
+      g.position.y = 0.08 + Math.sin(this.time * 3 + q.id) * 0.06;
+    });
+    this.syncMap(world.grenades, this.grenades, () => grenadeModel(), (n, g) => {
+      const k = Math.min(1, n.t / GRENADE.flight);
+      g.position.set(wx(n.x0 + (n.tx - n.x0) * k), 0.2 + Math.sin(k * Math.PI) * 3, wz(n.y0 + (n.ty - n.y0) * k));
+      g.rotation.x = k * 9;
+      // лежит и шипит перед взрывом
+      if (k === 1 && Math.random() < 0.6) this.fx.spawn({ pos: g.position.clone().setY(0.5), vel: v(rnd(1.5), 2, rnd(1.5)), life: 0.25, size: 0.3, end: 0.05, color: '#ffcf4a', glow: true });
+      g.scale.setScalar(k === 1 ? 1.1 + Math.sin(this.time * 24) * 0.25 : 1);
+    });
+  }
+
   private syncMines(world: World) {
     // чужие мины не видны
     const own = world.mines.filter((m) => m.side === 0);
@@ -615,6 +665,7 @@ export class View {
       const color = cur.ok ? (cur.kind === 'cell' ? '#ffffff' : '#ff8a1f') : '#ff2a2a';
       const shape = cur.kind === 'bomb'
         ? new THREE.CircleGeometry(BOMB.radius, 48)
+        : cur.kind === 'grenade' ? new THREE.CircleGeometry(GRENADE.radius, 32)
         : cur.kind === 'carpet' ? new THREE.PlaneGeometry(CARPET.radius * 2 + 1, CARPET.length + 2) : new THREE.PlaneGeometry(1, 1);
       this.cursor.add(new THREE.Mesh(shape.rotateX(-Math.PI / 2), flat(color, cur.kind === 'cell' ? 0.45 : 0.25)));
     }
@@ -627,12 +678,12 @@ export class View {
     ([0, 1] as Side[]).forEach((side) => {
       const ctl = world.control[side];
       let g = this.scene.children.find((c) => c.userData.weapon === side) as THREE.Group | undefined;
-      if (g && (!ctl || g.userData.kind !== ctl.kind)) { this.scene.remove(g); g = undefined; }
+      if (g && (!ctl || g.userData.kind !== ctl.weapon)) { this.scene.remove(g); g = undefined; }
       const p = world.controlled(side);
-      if (!ctl || !p || ctl.kind === 'control') return;
+      if (!ctl || !p || !ctl.weapon) return;
       if (!g) {
-        g = weaponModel(ctl.kind);
-        g.userData = { weapon: side, kind: ctl.kind };
+        g = weaponModel(ctl.weapon);
+        g.userData = { weapon: side, kind: ctl.weapon };
         this.scene.add(g);
       }
       const q = world.pos(p);
@@ -730,13 +781,25 @@ export class View {
         break;
       }
       case 'shot': {
-        const p = world.controlled(e.side), ctl = world.control[e.side];
-        if (p && ctl?.kind === 'gun') {
-          const q = world.pos(p), a = Math.atan2(ctl.aimR - q.y, ctl.aimC - q.x);
-          this.fx.spawn({ pos: v(wx(q.x) + Math.cos(a) * 1.55, AIM_HEIGHT, wz(q.y) - Math.sin(a) * 1.55), life: 0.06, size: 0.7, color: '#ffe27a', glow: true });
-        }
+        // у истребителя свои трассеры, вспышка нужна только наземным стволам
+        if (world.planes.some((p) => p.x === e.x && p.y === e.y)) break;
+        this.fx.spawn({ pos: v(wx(e.x) + Math.cos(e.dir) * 1.3, AIM_HEIGHT, wz(e.y) - Math.sin(e.dir) * 1.3), life: 0.07, size: 0.7, color: '#ffe27a', glow: true });
+        this.fx.spawn({ pos: v(wx(e.x) + Math.cos(e.dir) * 1.4, AIM_HEIGHT, wz(e.y) - Math.sin(e.dir) * 1.4), vel: v(rnd(0.4), 0.8, rnd(0.4)), life: 0.5, size: 0.2, end: 0.7, color: '#c9c6bd', alpha: 0.4 });
         break;
       }
+      case 'spawn':
+        this.shockwave(wx(e.piece.c), wz(e.piece.r), 1.2, SIDE_COLOR[e.piece.side]);
+        this.burst(wx(e.piece.c), 0.4, wz(e.piece.r), 10, '#b9a98a', 3);
+        break;
+      case 'ammo':
+        this.beam(wx(e.c), wz(e.r), '#ffd24a');
+        this.burst(wx(e.c), 0.5, wz(e.r), 24, '#ffd24a', 5);
+        break;
+      case 'tentdown':
+        this.explosion(wx(e.tent.c), wz(e.tent.r), 2);
+        this.chunks(wx(e.tent.c), 0.6, wz(e.tent.r), 18, '#6b6a3c', 5);
+        this.fires.push({ x: wx(e.tent.c), z: wz(e.tent.r), t: 4 });
+        break;
     }
   }
 
@@ -788,6 +851,7 @@ export class View {
     this.syncDrones(world, dt);
     this.updateEffects(dt);
     this.syncMines(world);
+    this.syncItems(world);
     this.syncOverlay(world, overlay);
     this.syncWeapon(world);
     this.fx.update(dt);
@@ -824,7 +888,7 @@ export class View {
       const offset = this.camera.position.clone().sub(this.controls.target);
       if (this.followed !== p.id) {
         this.followed = p.id;
-        offset.setLength(Math.min(offset.length(), 26));
+        offset.setLength(Math.min(offset.length(), this.camera.aspect < 0.8 ? 40 : 26));
       }
       this.controls.target.lerp(goal, 1 - Math.exp(-dt * 4));
       this.camera.position.copy(this.controls.target).add(offset);
@@ -835,6 +899,7 @@ export class View {
     this.shake *= Math.exp(-dt * 6);
     const s = v(rnd(this.shake), rnd(this.shake), rnd(this.shake));
     this.camera.position.add(s);
+    this.liftView();
     this.renderer.render(this.scene, this.camera);
     this.camera.position.sub(s);
   }
@@ -857,6 +922,10 @@ export class View {
     this.rings = [];
     this.scorches = [];
     for (const d of this.drones.values()) this.scene.remove(d.group, d.area);
+    for (const map of [this.tents, this.crates, this.grenades]) {
+      for (const g of map.values()) this.scene.remove(g);
+      map.clear();
+    }
     for (const d of this.debris) { this.scene.remove(d.mesh); this.debrisPool.push(d.mesh); }
     for (const b of this.beams) this.scene.remove(b.mesh);
     for (const c of this.crashes) this.scene.remove(c.group);
