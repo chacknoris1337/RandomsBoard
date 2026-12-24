@@ -3,10 +3,10 @@ import * as THREE from 'three';
 import { Cinema } from './cinema';
 import { titleBackdrop } from './title';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { BOMB, CARPET, DRONE, FIGHTER, FLAME, GRENADE, PAWN_ROW, Side, SIZE, TANK, TENT } from '../sim/config';
+import { AA, BOMB, CARPET, DRONE, FIGHTER, FLAME, GRENADE, PAWN_ROW, Side, SIZE, TANK, TENT } from '../sim/config';
 import type { Move } from '../sim/moves';
 import { GameEvent, Piece, World } from '../sim/world';
-import { bombModel, crateModel, droneModel, grenadeModel, rockModel, tentModel, mineModel, pieceModel, planeModel, rocketModel, SIDE_COLOR, tankModel, weaponModel } from './models';
+import { aaModel, bombModel, crateModel, droneModel, grenadeModel, rockModel, tentModel, mineModel, pieceModel, planeModel, rocketModel, SIDE_COLOR, tankModel, weaponModel } from './models';
 import { Particles } from './particles';
 import type { Graphics } from '../ui/settings';
 
@@ -22,7 +22,7 @@ export interface Overlay {
   /** клетки, куда может пойти управляемая фигура */
   moves: Move[];
   selected?: number;
-  cursor?: { c: number; r: number; kind: 'cell' | 'bomb' | 'carpet' | 'grenade'; ok: boolean };
+  cursor?: { c: number; r: number; kind: 'cell' | 'aa' | 'bomb' | 'carpet' | 'grenade'; ok: boolean };
   pickOwn: boolean;
   /** где отметить управляемую технику */
   ride?: { x: number; y: number };
@@ -106,6 +106,7 @@ export class View {
     else if (this.camera.view?.enabled) this.camera.clearViewOffset();
   }
   private tents = new Map<number, THREE.Group>();
+  private missiles = new Map<number, THREE.Group>();
   private crates = new Map<number, THREE.Group>();
   private grenades = new Map<number, THREE.Group>();
   private board = new THREE.Group();
@@ -506,8 +507,12 @@ export class View {
       g.userData.bank = (g.userData.bank ?? 0) * 0.85 - Math.max(-1.1, Math.min(1.1, turn * 22)) * 0.15;
       const phase = (p.age + p.id * 1.7) % 4.5;
       const roll = p.kind === 'fighter' && phase < 0.8 ? (phase / 0.8) * Math.PI * 2 : 0;
+      // нос вниз в пике, вверх на выходе из него
+      const climb = p.h - (g.userData.h ?? p.h);
+      g.userData.h = p.h;
+      g.userData.pitch = (g.userData.pitch ?? 0) * 0.85 + Math.max(-0.6, Math.min(0.6, climb * 4)) * 0.15;
       g.position.set(x, p.h, z);
-      g.rotation.set(g.userData.bank + roll, p.heading, 0, 'YXZ');
+      g.rotation.set(g.userData.bank + (p.phase === 'dive' ? 0 : roll), p.heading, g.userData.pitch, 'YXZ');
       const back = v(x - Math.cos(p.heading) * 1.7, p.h, z + Math.sin(p.heading) * 1.7);
       this.fx.spawn({ pos: back, life: 0.18, size: 0.55, end: 0.1, color: '#ffa53a', glow: true });
       this.fx.spawn({ pos: back, life: 0.7, size: 0.22, end: 0.9, color: '#cfd6dd', alpha: 0.3 });
@@ -683,7 +688,7 @@ export class View {
 
   private syncItems(world: World) {
     this.syncMap(world.tents, this.tents, (t) => {
-      const g = tentModel(t.side);
+      const g = t.kind === 'aa' ? aaModel(t.side) : tentModel(t.side);
       const bar = new THREE.Sprite(new THREE.SpriteMaterial({ color: SIDE_COLOR[t.side], depthTest: false }));
       bar.position.y = 2.2;
       bar.renderOrder = 11;
@@ -691,7 +696,18 @@ export class View {
       g.add(bar);
       g.position.set(wx(t.c), 0, wz(t.r));
       return g;
-    }, (t, g) => g.getObjectByName('bar')!.scale.set(1.6 * Math.max(0, t.hp / TENT.hp), 0.14, 1));
+    }, (t, g) => {
+      g.getObjectByName('bar')!.scale.set(1.6 * Math.max(0, t.hp / (t.kind === 'aa' ? AA.hp : TENT.hp)), 0.14, 1);
+      if (t.kind !== 'aa') return;
+      g.getObjectByName('head')!.rotation.y = t.aim;
+      g.getObjectByName('dish')!.rotation.y = this.time * 2.5;
+    });
+    this.syncMap(world.missiles, this.missiles, () => rocketModel(), (s, g) => {
+      g.position.set(wx(s.x), s.h, wz(s.y));
+      g.rotation.set(0, s.heading, s.pitch, 'YXZ');
+      this.fx.spawn({ pos: g.position.clone(), life: 0.2, size: 0.45, end: 0.1, color: '#ffb040', glow: true });
+      this.fx.spawn({ pos: g.position.clone(), life: 0.9, size: 0.25, end: 0.9, color: '#dfe3e8', alpha: 0.5 });
+    });
     this.syncMap(world.crates, this.crates, (q) => {
       const g = crateModel();
       g.position.set(wx(q.c), 0, wz(q.r));
@@ -787,7 +803,8 @@ export class View {
         ? new THREE.CircleGeometry(SIZE < 16 ? this.smallBlast(BOMB.radius) : BOMB.radius, 48)
         : cur.kind === 'grenade' ? new THREE.CircleGeometry(GRENADE.radius, 32)
         : cur.kind === 'carpet' ? new THREE.PlaneGeometry(CARPET.radius * 2 + 1, CARPET.length + 2) : new THREE.PlaneGeometry(1, 1);
-      this.cursor.add(new THREE.Mesh(shape.rotateX(-Math.PI / 2), flat(color, cur.kind === 'cell' ? 0.45 : 0.25)));
+      this.cursor.add(new THREE.Mesh(shape.rotateX(-Math.PI / 2), flat(color, cur.kind === 'cell' || cur.kind === 'aa' ? 0.45 : 0.25)));
+      if (cur.kind === 'aa') this.cursor.add(new THREE.Mesh(new THREE.RingGeometry(AA.range - 0.2, AA.range, 64).rotateX(-Math.PI / 2), flat('#7fe0ff', 0.6)));
     }
     this.cursor.position.set(wx(cur.c), 0.05, wz(cur.r));
   }
@@ -1067,7 +1084,7 @@ export class View {
     this.rings = [];
     this.scorches = [];
     for (const d of this.drones.values()) this.scene.remove(d.group, d.area);
-    for (const map of [this.tents, this.crates, this.grenades]) {
+    for (const map of [this.tents, this.missiles, this.crates, this.grenades]) {
       for (const g of map.values()) this.scene.remove(g);
       map.clear();
     }

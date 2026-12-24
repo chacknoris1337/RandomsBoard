@@ -76,7 +76,7 @@ const radioButton = makeButton('abilities', '📻', String(main.length + 1), 'Р
 for (const [i, a] of calls.entries()) buttons.set(a.id, makeButton('radio-items', a.icon, String(i + 1), a.name, String(a.cost), a.desc, () => choose(a.id)));
 
 const WEAPON_IDS = Object.keys(WEAPONS) as WeaponId[];
-const WEAPON_KEYS = ['7', '8', '9', '0', '-'];
+const WEAPON_KEYS = ['8', '9', '0', '-', '='];
 const weaponButtons = WEAPON_IDS.map((id, i) => {
   const w = WEAPONS[id];
   return makeButton('weapon-items', w.icon, WEAPON_KEYS[i], w.name, String(w.cost), w.desc, () => arm(id));
@@ -98,12 +98,12 @@ function arm(id: WeaponId) {
   say(`Выдано: ${WEAPONS[id].icon} ${WEAPONS[id].name}`);
 }
 
-const needsCell = (id: AbilityId) => id === 'mine' || id === 'tent' || id === 'bomb' || id === 'carpet';
+const isBuilding = (id: AbilityId | null) => id === 'tent' || id === 'aa';
+const needsCell = (id: AbilityId) => id === 'mine' || isBuilding(id) || id === 'bomb' || id === 'carpet';
 
 function why(a: AbilityDef) {
   if (world.points[0] < a.cost) return `Нужно ${a.cost} очков`;
   if (a.id === 'reserve' && !world.nextRevive(0)) return 'Пока некого возрождать';
-  if (a.id === 'tent' && world.tents.some((t) => t.side === 0)) return 'Ваша палатка уже стоит';
   return 'Пока недоступно';
 }
 
@@ -168,8 +168,8 @@ function click(x: number, y: number, touch = false) {
     if (!cell) return;
     if (pending === 'mine') {
       if (!world.placeMine(0, cell.c, cell.r)) return say('Мину можно ставить на пустую клетку своей половины');
-    } else if (pending === 'tent') {
-      if (!world.placeTent(0, cell.c, cell.r)) return say('Палатку можно ставить на пустую клетку своей половины');
+    } else if (isBuilding(pending)) {
+      if (!world.placeTent(0, cell.c, cell.r, pending as 'tent' | 'aa')) return say('Постройку можно ставить на пустую клетку своей половины');
     } else if (!world.callBomber(0, pending as 'bomb' | 'carpet', cell.c, cell.r)) return;
     pending = null;
     return;
@@ -313,7 +313,11 @@ function autoAim() {
   const ride = world.vehicle(0);
   if (ride) {
     const d = (e: { c: number; r: number }) => Math.hypot(e.c - ride.x, e.r - ride.y);
-    const t = world.army(1).sort((a, b) => d(a) - d(b))[0];
+    const t = [
+      ...world.army(1),
+      ...world.tanks.filter((q) => q.side === 1).map((q) => ({ c: q.x, r: q.y })),
+      ...world.tents.filter((q) => q.side === 1),
+    ].sort((a, b) => d(a) - d(b))[0];
     if (t) { world.control[0]!.aimC = t.c; world.control[0]!.aimR = t.r; }
     return;
   }
@@ -680,7 +684,7 @@ function onEvent(e: GameEvent) {
     case 'ram': play('capture'); break;
     case 'rocket': play('flame'); break;
     case 'ammo': if (e.side === 0) { play('buy'); say('📦 Патроны пополнены'); } break;
-    case 'tentdown': play('boom'); say(`${e.tent.side ? 'Палатка бота' : 'Ваша палатка'} уничтожена`); break;
+    case 'tentdown': play('boom'); say(`${e.tent.kind === 'aa' ? (e.tent.side ? 'ПВО бота' : 'Ваше ПВО') + ' уничтожено' : (e.tent.side ? 'Палатка бота' : 'Ваша палатка') + ' уничтожена'}`); break;
     case 'flame': play('flame'); break;
     case 'explosion': play('boom'); break;
     case 'capture': play('capture'); break;
@@ -689,7 +693,13 @@ function onEvent(e: GameEvent) {
       // в журнал — только заметные возвращения, чтобы пешки не забивали его
       if (!e.auto || e.piece.type !== 'p') say(`${e.piece.side ? 'У бота вернулась' : 'К вам вернулась'} фигура: ${PIECES[e.piece.type].name.toLowerCase()}`);
       break;
-    case 'planedown': play('boom'); say(e.plane.side ? '✈️ Истребитель бота сбит!' : '✈️ Ваш истребитель сбит'); banner(e.plane.side ? 'Самолёт бота сбит!' : 'Ваш самолёт сбит!'); break;
+    case 'planedown': {
+      const craft = e.plane.kind === 'bomber' ? 'бомбардировщик' : 'истребитель';
+      play('boom');
+      say(e.plane.side ? `✈️ Сбит ${craft} бота!` : `✈️ Ваш ${craft} сбит`);
+      banner(e.plane.side ? 'Самолёт бота сбит!' : 'Ваш самолёт сбит!');
+      break;
+    }
     case 'dronedown': play('boom'); say(`${e.side ? 'Дрон бота' : 'Ваш дрон'} сбит`); break;
     case 'zone': play(e.side ? 'check' : 'buy'); say(`${e.side ? 'Бот захватил' : 'Вы захватили'} точку`); break;
     case 'wreck': play('boom'); say(`${e.tank.side ? 'Танк бота' : 'Ваш танк'} уничтожен`); break;
@@ -781,17 +791,17 @@ function hud() {
   if (drone && !pending) {
     text = `🛸 Дрон: ещё ${Math.ceil(drone.left)} с<br>${touchUI ? 'джойстик или тап — лететь' : 'WASD/стрелки или клик — лететь'}<br><button id="boom">💥 Взорвать</button>`;
   } else if (pending) {
-    text = pending === 'control' ? 'Выберите свою фигуру или технику' : pending === 'mine' || pending === 'tent' ? 'Выберите пустую клетку своей половины' : 'Выберите точку удара';
+    text = pending === 'control' ? 'Выберите свою фигуру или технику' : pending === 'mine' || isBuilding(pending) ? 'Выберите пустую клетку своей половины' : 'Выберите точку удара';
     // истребитель трудно поймать пальцем — есть и кнопки
     const rides = pending === 'control' ? world.vehicles(0) : [];
     text += '<br>' + rides.map((r) => `<button data-ride="${r.id}">${RIDE_NAMES[r.kind]}</button> `).join('') + '<button id="cancel">Отмена</button>';
   } else if (ctl?.vehicle && world.vehicle(0)) {
     const ride = world.vehicle(0)!;
-    const left = Math.max(0, Math.ceil('kind' in ride ? FIGHTER.life - ride.age : ride.left));
+    const hp = Math.max(0, Math.ceil((ride.hp / ('kind' in ride ? FIGHTER.hp : TANK.hp)) * 100));
     const how = ctl.vehicle === 'tank'
       ? (touchUI ? 'Левый джойстик — ехать, правый — башня и огонь' : 'WASD/стрелки — ехать, мышь — прицел, ЛКМ/пробел — огонь')
       : (touchUI ? 'Левый джойстик — курс, правый — огонь' : 'WASD/стрелки — курс, ЛКМ/пробел — огонь');
-    text = `<b>${RIDE_NAMES[ctl.vehicle]} · ${left} с</b><em class="how"><br>${how}</em><br><button id="release">Отпустить${touchUI ? '' : ' (X)'}</button>`;
+    text = `<b>${RIDE_NAMES[ctl.vehicle]} · ❤ ${hp}%</b><em class="how"><br>${how}</em><br><button id="release">Отпустить${touchUI ? '' : ' (X)'}</button>`;
   } else if (ctl && p) {
     const how = touchUI
       ? (ctl.weapon ? 'Левый джойстик — ход, правый — огонь' : 'Джойстик или тап — ход')
@@ -824,7 +834,7 @@ function overlay(): Overlay {
   if (pending && needsCell(pending)) {
     const cell = cellAt(pointer.x, pointer.y);
     if (cell && cell.c >= 0 && cell.r >= 0 && cell.c < SIZE && cell.r < SIZE)
-      o.cursor = { ...cell, kind: pending === 'mine' || pending === 'tent' ? 'cell' : (pending as 'bomb' | 'carpet'), ok: pending === 'mine' ? world.canPlaceMine(0, cell.c, cell.r) : pending !== 'tent' || world.canPlaceTent(0, cell.c, cell.r) };
+      o.cursor = { ...cell, kind: pending === 'aa' ? 'aa' : pending === 'mine' || pending === 'tent' ? 'cell' : (pending as 'bomb' | 'carpet'), ok: pending === 'mine' ? world.canPlaceMine(0, cell.c, cell.r) : !isBuilding(pending) || world.canPlaceTent(0, cell.c, cell.r) };
   }
   return o;
 }
@@ -876,6 +886,9 @@ view.renderer.setAnimationLoop((now) => {
     if (aimStick) {
       if (Math.hypot(aimStick.x, aimStick.y) >= AIM_DEAD) aimAlong(aimStick);
       else autoAim();
+    } else if (touchUI && ctl.vehicle === 'tank' && tapFire <= 0) {
+      // пока ведёте танк одним пальцем, башня сама следит за врагом
+      autoAim();
     } else if (!touchUI) {
       const aim = view.aim(pointer.x, pointer.y);
       if (aim) { ctl.aimC = aim.c; ctl.aimR = aim.r; }

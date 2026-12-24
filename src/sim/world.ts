@@ -1,7 +1,7 @@
 /** Вся игра в реальном времени без графики: update(dt) двигает мир и складывает события. */
 import {
   ability, AbilityId, BOMB, CARPET, CRATES, GRENADE, RIFLE, ROCKET, SOLDIER, TENT, WeaponId, WEAPONS, FIGHTER, FLAME, GUN, KING_HIT, MANUAL_COOLDOWN,
-  KING_SHIELD, MINE, MOVE_TIME, DRONE, ROCKS, RESPAWN, REVIVE_SHIELD, TANK, PIECES, RAM, RUN, DOMINATION, MODES, ModeId, PAWN_ROW, SAPPER, setBoard, START_COL, PieceType, POINTS, Side, SIZE,
+  KING_SHIELD, MINE, MOVE_TIME, AA, BOMBER_HP, DRONE, ROCKS, RESPAWN, REVIVE_SHIELD, TANK, PIECES, RAM, RUN, DOMINATION, MODES, ModeId, PAWN_ROW, SAPPER, setBoard, START_COL, PieceType, POINTS, Side, SIZE,
 } from './config';
 import { MapId, mapAllowed, MAPS } from './maps';
 import { attacked, forward, Grid, idx, inside, isRock, Move, movesOf, Unit } from './moves';
@@ -22,6 +22,8 @@ export interface Piece extends Unit {
   glide?: number;
   /** сколько ещё ждать до следующего удара о короля при шахе */
   ramWait?: number;
+  /** из какой палатки вышел солдат */
+  home?: number;
   fromR: number;
   /** прогресс анимации хода 0..1 */
   t: number;
@@ -32,14 +34,22 @@ export interface Piece extends Unit {
   born: Fallen;
 }
 export interface Fallen { type: PieceType; c: number; r: number }
-export interface Tank { id: number; side: Side; x: number; y: number; heading: number; turret: number; hp: number; left: number; reload: number }
+export interface Tank {
+  id: number; side: Side; x: number; y: number; heading: number; turret: number; hp: number; reload: number;
+  /** что танк делает прямо сейчас, куда едет и сколько ещё будет это делать */
+  plan: 'charge' | 'flank' | 'wander' | 'hold' | 'back'; spot: { x: number; y: number }; mood: number;
+  /** в кого целится башня — независимо от того, куда едет корпус */
+  prey: number; watch: number;
+}
 export interface Drone { id: number; side: Side; x: number; y: number; dx: number; dy: number; goal: { x: number; y: number } | null; hp: number; left: number }
 export interface Shell { id: number; side: Side; x: number; y: number; tx: number; ty: number; left: number; rocket?: boolean }
 export type VehicleKind = 'tank' | 'fighter';
 /** vehicle — управляется техника, а не фигура; dx, dy — куда её ведут */
 export interface Control { id: number; weapon: WeaponId | null; ammo: number; trigger: boolean; aimC: number; aimR: number; reload: number; vehicle?: VehicleKind; dx: number; dy: number }
 export interface Grenade { id: number; side: Side; x0: number; y0: number; tx: number; ty: number; t: number }
-export interface Tent { id: number; side: Side; c: number; r: number; hp: number; left: number; timer: number }
+/** постройка: палатка или ПВО; timer — до следующего солдата или ракеты, aim — куда смотрит зенитка */
+export interface Tent { id: number; side: Side; kind: 'tent' | 'aa'; c: number; r: number; hp: number; timer: number; aim: number }
+export interface Missile { id: number; side: Side; x: number; y: number; h: number; prey: number; left: number; heading: number; pitch: number }
 export interface Crate { id: number; c: number; r: number }
 export interface Mine { id: number; side: Side; c: number; r: number }
 export interface Bullet { id: number; side: Side; x: number; y: number; h: number; vx: number; vy: number; vh: number; left: number; damage: number; air: boolean; prey?: number }
@@ -50,6 +60,8 @@ export interface Plane {
   drops: number[]; flown: number; targetC: number; targetR: number; small: boolean;
   /** высота, прочность и время до смены манёвра (для истребителя) */
   h: number; hp: number; maneuver: number; chase: boolean;
+  /** заход истребителя: выходит на цель, пикирует, уходит за поле */
+  phase: 'approach' | 'dive' | 'egress'; prey: number;
 }
 export interface Bomb { id: number; side: Side; x: number; y: number; h: number; vx: number; vy: number; vh: number; radius: number; damage: number }
 
@@ -111,6 +123,7 @@ export class World {
   bombs: Bomb[] = [];
   tanks: Tank[] = [];
   shells: Shell[] = [];
+  missiles: Missile[] = [];
   fallen: Fallen[][] = [[], []];
   /** сколько секунд уже «лечится» первая в очереди */
   private healing = [0, 0];
@@ -345,7 +358,7 @@ export class World {
   vehicles(side: Side): { id: number; kind: VehicleKind; x: number; y: number }[] {
     return [
       ...this.tanks.filter((t) => t.side === side).map((t) => ({ id: t.id, kind: 'tank' as const, x: t.x, y: t.y })),
-      ...this.planes.filter((p) => p.side === side && p.kind === 'fighter' && p.age < FIGHTER.life).map((p) => ({ id: p.id, kind: 'fighter' as const, x: p.x, y: p.y })),
+      ...this.planes.filter((p) => p.side === side && p.kind === 'fighter').map((p) => ({ id: p.id, kind: 'fighter' as const, x: p.x, y: p.y })),
     ];
   }
 
@@ -534,7 +547,6 @@ export class World {
     if (id === 'mine') return this.mines.filter((m) => m.side === side).length < MINE.max * this.rules.points;
     if (id === 'reserve') return !!this.nextRevive(side);
     if (id === 'drone') return !this.drone(side);
-    if (id === 'tent') return !this.tents.some((t) => t.side === side);
     return true;
   }
 
@@ -603,9 +615,10 @@ export class World {
     if (!this.canUse(side, 'tank')) return false;
     this.pay(side, 'tank');
     // выезжает из тыла сбоку от своих
-    const x = clamp(this.random() < 0.5 ? START_COL - 3 : START_COL + 10, 0, SIZE - 1);
+    const x = clamp((this.random() < 0.5 ? START_COL - 3 : START_COL + 10) + Math.floor(this.random() * 3) - 1, 0, SIZE - 1);
     const heading = (Math.PI / 2) * forward(side);
-    this.tanks.push({ id: this.nextId++, side, x, y: side === 0 ? PAWN_ROW - 0.5 : SIZE - 0.5 - PAWN_ROW, heading, turret: heading, hp: TANK.hp, left: TANK.life, reload: 1 });
+    const y = side === 0 ? PAWN_ROW - 0.5 : SIZE - 0.5 - PAWN_ROW;
+    this.tanks.push({ id: this.nextId++, side, x, y, heading, turret: heading, hp: TANK.hp, reload: 1, plan: 'charge', spot: { x, y }, mood: 2, prey: 0, watch: 0 });
     return true;
   }
 
@@ -618,37 +631,32 @@ export class World {
     this.emit({ type: 'wreck', tank: t });
   }
 
+  /** всё наземное вражеское: фигуры, танки и постройки */
+  private groundTargets(foe: Side) {
+    return [
+      ...this.army(foe).map((p) => ({ id: p.id, ...this.pos(p) })),
+      ...this.tanks.filter((t) => t.side === foe).map((t) => ({ id: t.id, x: t.x, y: t.y })),
+      ...this.tents.filter((t) => t.side === foe).map((t) => ({ id: t.id, x: t.c, y: t.r })),
+    ];
+  }
+
   private updateTanks(dt: number) {
     for (const t of [...this.tanks]) {
-      t.left -= dt;
       t.reload -= dt;
-      if (t.left <= 0) { this.tanks.splice(this.tanks.indexOf(t), 1); continue; }
       const foe: Side = t.side === 0 ? 1 : 0;
       const ctl = this.control[t.side];
       if (ctl?.id === t.id) this.driveTank(t, ctl, dt);
-      const targets = ctl?.id === t.id ? [] : [...this.army(foe).map((p) => this.pos(p)), ...this.tanks.filter((o) => o.side === foe), ...this.tents.filter((o) => o.side === foe).map((o) => ({ x: o.c, y: o.r }))];
-      let goal: { x: number; y: number } | null = null, best = Infinity;
-      for (const q of targets) {
-        const d = Math.hypot(q.x - t.x, q.y - t.y);
-        if (d < best) { best = d; goal = q; }
+      else {
+        const targets = this.groundTargets(foe);
+        this.roamTank(t, targets, dt);
+        this.aimTank(t, targets, dt);
       }
-      if (goal) {
-        const clear = this.sight(t.x, t.y, goal.x, goal.y);
-        const way = clear ? goal : this.detour(t, targets);
-        const drive = Math.atan2(way.y - t.y, way.x - t.x);
-        const turn = angleDiff(drive, t.heading);
-        t.heading += Math.sign(turn) * Math.min(Math.abs(turn), TANK.turn * dt);
-        const want = Math.atan2(goal.y - t.y, goal.x - t.x);
-        const aim = angleDiff(want, t.turret);
-        t.turret += Math.sign(aim) * Math.min(Math.abs(aim), TANK.turn * 2 * dt);
-        if ((!clear || best > TANK.keep) && Math.abs(turn) < 0.8) {
-          this.rollTank(t, TANK.speed * dt);
-        }
-        if (t.reload <= 0 && clear && best <= TANK.range && Math.abs(aim) < 0.15) {
-          t.reload = TANK.reload;
-          this.shells.push({ id: this.nextId++, side: t.side, x: t.x, y: t.y, tx: goal.x, ty: goal.y, left: best / TANK.shellSpeed });
-          this.emit({ type: 'cannon', x: t.x, y: t.y, dir: t.turret });
-        }
+      // танки не въезжают друг в друга
+      for (const o of this.tanks) {
+        const dx = t.x - o.x, dy = t.y - o.y, d = Math.hypot(dx, dy);
+        if (o === t || d >= 2) continue;
+        const a = d > 0.01 ? Math.atan2(dy, dx) : t.id;
+        this.shiftTank(t, t.x + Math.cos(a) * dt * 2, t.y + Math.sin(a) * dt * 2);
       }
       this.trip(Math.round(t.x), Math.round(t.y), foe);
       // вражеские фигуры, подобравшиеся вплотную, ломают танк
@@ -662,13 +670,83 @@ export class World {
     }
   }
 
-  private rollTank(t: Tank, step: number) {
-    const x = clamp(t.x + Math.cos(t.heading) * step, 0, SIZE - 1);
-    const y = clamp(t.y + Math.sin(t.heading) * step, 0, SIZE - 1);
+  /** корпус ведёт себя непредсказуемо: то прёт вперёд, то заходит сбоку, мечется, встаёт или пятится */
+  private roamTank(t: Tank, targets: { x: number; y: number }[], dt: number) {
+    if (!targets.length) return;
+    if ((t.mood -= dt) <= 0) {
+      const roll = this.random();
+      t.plan = roll < 0.4 ? 'charge' : roll < 0.68 ? 'flank' : roll < 0.83 ? 'wander' : roll < 0.91 ? 'hold' : 'back';
+      t.mood = t.plan === 'hold' || t.plan === 'back' ? 0.6 + this.random() : 1.2 + this.random() * 2.6;
+      const around = t.plan === 'flank' ? targets[Math.floor(this.random() * targets.length)] : t;
+      const reach = t.plan === 'flank' ? 8 : 10, jitter = () => (this.random() - 0.5) * 2 * reach;
+      t.spot = { x: clamp(around.x + jitter(), 0, SIZE - 1), y: clamp(around.y + jitter(), 0, SIZE - 1) };
+    }
+    if (t.plan === 'hold') return;
+    if (t.plan === 'back') {
+      t.heading += Math.sin(this.time * 3 + t.id) * dt;
+      this.rollTank(t, -TANK.speed * 0.7 * dt);
+      return;
+    }
+    let near = targets[0], best = Infinity;
+    for (const q of targets) {
+      const d = Math.hypot(q.x - t.x, q.y - t.y);
+      if (d < best) { best = d; near = q; }
+    }
+    let way: { x: number; y: number };
+    if (t.plan === 'charge') {
+      const clear = this.sight(t.x, t.y, near.x, near.y);
+      if (clear && best <= TANK.keep) return void (t.mood = Math.min(t.mood, 0.5));
+      way = clear ? near : this.detour(t, this.cached('t' + t.side, 0.4, () => distField(this.grid.rocks, targets.map((q) => ({ c: clamp(Math.round(q.x), 0, SIZE - 1), r: clamp(Math.round(q.y), 0, SIZE - 1) })))));
+    } else {
+      // точку за камнем не штурмуем — придумываем новое дело
+      if (Math.hypot(t.spot.x - t.x, t.spot.y - t.y) < 0.8 || !this.sight(t.x, t.y, t.spot.x, t.spot.y)) return void (t.mood = 0);
+      way = t.spot;
+    }
+    // виляет на ходу
+    const turn = angleDiff(Math.atan2(way.y - t.y, way.x - t.x) + Math.sin(this.time * 2.2 + t.id * 1.7) * 0.35, t.heading);
+    t.heading += Math.sign(turn) * Math.min(Math.abs(turn), TANK.turn * dt);
+    if (Math.abs(turn) < 0.9) this.rollTank(t, TANK.speed * dt);
+  }
+
+  /** башня сама выбирает жертву среди ближайших и крутится отдельно от корпуса */
+  private aimTank(t: Tank, targets: { id: number; x: number; y: number }[], dt: number) {
+    let prey = targets.find((q) => q.id === t.prey);
+    if ((t.watch -= dt) <= 0 || !prey) {
+      const seen = targets
+        .map((q) => [q, Math.hypot(q.x - t.x, q.y - t.y)] as const)
+        .filter(([q, d]) => d <= TANK.range && this.sight(t.x, t.y, q.x, q.y))
+        .sort((a, b) => a[1] - b[1])
+        .slice(0, 3);
+      prey = seen[Math.floor(this.random() * seen.length)]?.[0];
+      t.prey = prey?.id ?? 0;
+      t.watch = 1.2 + this.random() * 2;
+    }
+    if (!prey) {
+      // никого не видно — башня озирается
+      t.turret += Math.sin(this.time * 0.9 + t.id) * TANK.turn * dt;
+      return;
+    }
+    const aim = angleDiff(Math.atan2(prey.y - t.y, prey.x - t.x), t.turret);
+    t.turret += Math.sign(aim) * Math.min(Math.abs(aim), TANK.turn * 2.5 * dt);
+    const d = Math.hypot(prey.x - t.x, prey.y - t.y);
+    if (t.reload > 0 || Math.abs(aim) > 0.15 || d > TANK.range || !this.sight(t.x, t.y, prey.x, prey.y)) return;
+    t.reload = TANK.reload * (0.85 + this.random() * 0.3);
+    const tx = prey.x + (this.random() - 0.5) * 0.8, ty = prey.y + (this.random() - 0.5) * 0.8;
+    this.shells.push({ id: this.nextId++, side: t.side, x: t.x, y: t.y, tx, ty, left: Math.max(0.02, d / TANK.shellSpeed) });
+    this.emit({ type: 'cannon', x: t.x, y: t.y, dir: t.turret });
+  }
+
+  private shiftTank(t: Tank, nx: number, ny: number) {
+    const x = clamp(nx, 0, SIZE - 1), y = clamp(ny, 0, SIZE - 1);
     // в камень не въезжаем: скользим вдоль него
     if (!isRock(this.grid, Math.round(x), Math.round(y))) { t.x = x; t.y = y; }
     else if (!isRock(this.grid, Math.round(x), Math.round(t.y))) t.x = x;
     else if (!isRock(this.grid, Math.round(t.x), Math.round(y))) t.y = y;
+    else t.mood = 0;
+  }
+
+  private rollTank(t: Tank, step: number) {
+    this.shiftTank(t, t.x + Math.cos(t.heading) * step, t.y + Math.sin(t.heading) * step);
   }
 
   /** танк под управлением: едет куда ведут, бьёт в точку прицела */
@@ -697,8 +775,7 @@ export class World {
   }
 
   /** следующая клетка пути в обход камней */
-  private detour(t: Tank, targets: { x: number; y: number }[]) {
-    const field = distField(this.grid.rocks, targets.map((q) => ({ c: clamp(Math.round(q.x), 0, SIZE - 1), r: clamp(Math.round(q.y), 0, SIZE - 1) })));
+  private detour(t: Tank, field: Float32Array) {
     const c = Math.round(t.x), r = Math.round(t.y);
     let best = { x: c, y: r }, low = field[idx(c, r)];
     for (let dc = -1; dc <= 1; dc++)
@@ -879,7 +956,7 @@ export class World {
   }
 
   private newPlane(side: Side, kind: Plane['kind'], x: number, y: number): Plane {
-    const p: Plane = { id: this.nextId++, side, kind, x, y, heading: Math.PI / 2 * forward(side), age: 0, goal: null, burst: 0, reload: 0, drops: [], flown: 0, targetC: 0, targetR: 0, small: false, h: kind === 'fighter' ? FIGHTER.height : BOMBER_HEIGHT + 0.4, hp: FIGHTER.hp, maneuver: 0, chase: false };
+    const p: Plane = { id: this.nextId++, side, kind, x, y, heading: Math.PI / 2 * forward(side), age: 0, goal: null, burst: 0, reload: 0, drops: [], flown: 0, targetC: 0, targetR: 0, small: false, h: kind === 'fighter' ? FIGHTER.height : BOMBER_HEIGHT + 0.4, hp: kind === 'fighter' ? FIGHTER.hp : BOMBER_HP, maneuver: 0, chase: false, phase: 'approach', prey: 0 };
     this.planes.push(p);
     return p;
   }
@@ -928,6 +1005,7 @@ export class World {
     this.updateTriggered(dt);
     this.updateRams(dt);
     this.updatePlanes(dt);
+    this.updateMissiles(dt);
     this.updateBombs(dt);
     this.updateBullets(dt);
     this.updateTanks(dt);
@@ -972,7 +1050,7 @@ export class World {
       // технику двигают updateTanks и updateFighter; здесь только снимаем управление с погибшей
       if (ctl.vehicle) {
         const v = this.vehicle(side);
-        if (!v || ('kind' in v && v.age >= FIGHTER.life)) this.control[side] = null;
+        if (!v) this.control[side] = null;
         continue;
       }
       const p = this.piece(ctl.id);
@@ -1076,10 +1154,10 @@ export class World {
     return this.canPlaceMine(side, c, r) && !this.minefield?.[idx(c, r)] && !this.tents.some((t) => t.c === c && t.r === r);
   }
 
-  placeTent(side: Side, c: number, r: number): boolean {
-    if (!this.canUse(side, 'tent') || !this.canPlaceTent(side, c, r)) return false;
-    this.pay(side, 'tent');
-    this.tents.push({ id: this.nextId++, side, c, r, hp: TENT.hp, left: TENT.life, timer: 2 });
+  placeTent(side: Side, c: number, r: number, kind: Tent['kind'] = 'tent'): boolean {
+    if (!this.canUse(side, kind) || !this.canPlaceTent(side, c, r)) return false;
+    this.pay(side, kind);
+    this.tents.push({ id: this.nextId++, side, kind, c, r, hp: kind === 'aa' ? AA.hp : TENT.hp, timer: kind === 'aa' ? 0.5 : 2, aim: (Math.PI / 2) * forward(side) });
     this.reveal(c, r);
     return true;
   }
@@ -1088,7 +1166,7 @@ export class World {
     if (t.hp <= 0) return;
     t.hp -= amount;
     if (t.hp > 0) return;
-    if (by !== undefined && by !== t.side) this.award(by, TENT.bounty);
+    if (by !== undefined && by !== t.side) this.award(by, t.kind === 'aa' ? AA.bounty : TENT.bounty);
     this.tents.splice(this.tents.indexOf(t), 1);
     this.emit({ type: 'tentdown', tent: t });
   }
@@ -1099,8 +1177,9 @@ export class World {
       const near = this.army(foe).filter((p) => Math.hypot(p.c - t.c, p.r - t.r) <= TENT.meleeRange).length;
       if (near) this.damageTent(t, near * TENT.meleeDps * dt, foe);
       if (t.hp <= 0) continue;
-      if ((t.left -= dt) <= 0) { this.tents.splice(this.tents.indexOf(t), 1); continue; }
-      if ((t.timer -= dt) > 0 || this.army(t.side).filter((p) => p.type === 's').length >= TENT.maxSoldiers) continue;
+      t.timer -= dt;
+      if (t.kind === 'aa') { this.fireAA(t, foe); continue; }
+      if (t.timer > 0 || this.army(t.side).filter((p) => p.type === 's' && p.home === t.id).length >= TENT.maxSoldiers) continue;
       // выход — вперёд, к врагу, или в любую соседнюю свободную клетку
       const f = forward(t.side);
       const exit = [[0, f], [1, f], [-1, f], [1, 0], [-1, 0], [0, -f], [1, -f], [-1, -f]]
@@ -1109,10 +1188,48 @@ export class World {
       if (!exit) continue;
       t.timer = TENT.every;
       const p = this.add('s', t.side, exit.c, exit.r);
+      p.home = t.id;
       this.reveal(exit.c, exit.r);
       this.emit({ type: 'spawn', piece: p });
       this.afterMove(t.side);
     }
+  }
+
+  /** зенитка пускает самонаводящиеся ракеты по ближайшему вражескому самолёту */
+  private fireAA(t: Tent, foe: Side) {
+    let prey: Plane | undefined, best = AA.range;
+    for (const pl of this.planes) {
+      const d = Math.hypot(pl.x - t.c, pl.y - t.r);
+      if (pl.side === foe && d < best) { best = d; prey = pl; }
+    }
+    if (!prey) return;
+    t.aim = Math.atan2(prey.y - t.r, prey.x - t.c);
+    if (t.timer > 0) return;
+    t.timer = AA.reload;
+    this.missiles.push({ id: this.nextId++, side: t.side, x: t.c, y: t.r, h: 1, prey: prey.id, left: 2.5, heading: t.aim, pitch: 0.8 });
+    this.emit({ type: 'rocket', side: t.side, x: t.c, y: t.r, dir: t.aim });
+  }
+
+  private updateMissiles(dt: number) {
+    for (const m of this.missiles) {
+      m.left -= dt;
+      const pl = this.planes.find((o) => o.id === m.prey);
+      // цель ушла или уже сбита — ракета гаснет
+      if (!pl) { m.left = 0; continue; }
+      const dx = pl.x - m.x, dy = pl.y - m.y, dh = pl.h - m.h, d = Math.hypot(dx, dy, dh);
+      const step = AA.speed * dt;
+      m.heading = Math.atan2(dy, dx);
+      m.pitch = Math.atan2(dh, Math.hypot(dx, dy));
+      if (d <= step + 0.8) {
+        m.left = 0;
+        this.damagePlane(pl, AA.damage, m.side);
+        continue;
+      }
+      m.x += (dx / d) * step;
+      m.y += (dy / d) * step;
+      m.h += (dh / d) * step;
+    }
+    this.missiles = this.missiles.filter((m) => m.left > 0);
   }
 
   /** солдаты под автоматикой сами стреляют из ружей */
@@ -1168,70 +1285,85 @@ export class World {
         }
       } else this.updateFighter(pl, dt);
     }
-    this.planes = this.planes.filter((p) => (p.kind === 'bomber' ? p.drops.length || !far(p, 14) && p.age < 12 : p.age < FIGHTER.life || !far(p, 6)));
+    this.planes = this.planes.filter((p) => (p.kind === 'fighter' || p.drops.length || !far(p, 14) && p.age < 12));
   }
 
   private updateFighter(pl: Plane, dt: number) {
-    const leaving = pl.age >= FIGHTER.life;
     const foe: Side = pl.side === 0 ? 1 : 0;
     const rival = this.planes.find((o) => o.kind === 'fighter' && o.side === foe && o.hp > 0);
-    pl.h = FIGHTER.height + Math.sin(pl.age * 2.3 + pl.id) * 1.6;
-    pl.maneuver -= dt;
     const ctl = this.control[pl.side];
-    const pilot = !leaving && ctl?.id === pl.id ? ctl : null;
-    // манёвры коротки и беспорядочны: заход на цель, вылет за доску или погоня
-    if (!leaving && !pilot && (pl.maneuver <= 0 || (pl.goal && Math.hypot(pl.goal.x - pl.x, pl.goal.y - pl.y) < 2.5))) {
-      pl.maneuver = 0.8 + this.random() * 1.6;
-      pl.chase = !!rival && this.random() < 0.7;
-      const enemies = this.army(foe);
-      if (enemies.length && this.random() < 0.6) {
-        const e = enemies[Math.floor(this.random() * enemies.length)];
-        pl.goal = { x: e.c, y: e.r };
-      } else {
-        const any = () => -FIGHTER.roam + this.random() * (SIZE + 2 * FIGHTER.roam);
-        pl.goal = { x: any(), y: any() };
-      }
-    }
-    if (leaving) pl.goal = { x: pl.x, y: pl.side === 0 ? -30 : SIZE + 30 };
-    else if (pl.chase && rival) pl.goal = { x: rival.x + Math.cos(rival.heading) * 2, y: rival.y + Math.sin(rival.heading) * 2 };
+    const pilot = ctl?.id === pl.id ? ctl : null;
+    const bearing = (q: { x: number; y: number }) => angleDiff(Math.atan2(q.y - pl.y, q.x - pl.x), pl.heading);
+    const range = (q: { x: number; y: number }) => Math.hypot(q.x - pl.x, q.y - pl.y);
+    const turn = (q: { x: number; y: number }, rate: number) => {
+      const d = bearing(q);
+      pl.heading += Math.sign(d) * Math.min(Math.abs(d), rate * dt);
+    };
+    let height: number = FIGHTER.height;
+    let target: { x: number; y: number } | null = null;
+    pl.maneuver -= dt;
+
     if (pilot) {
       // пилот задаёт курс; далеко за доской самолёт сам разворачивается назад
-      const out = far(pl, 8);
-      pl.goal = out ? { x: SIZE / 2, y: SIZE / 2 }
+      pl.phase = 'approach';
+      const goal = far(pl, 8) ? { x: SIZE / 2, y: SIZE / 2 }
         : Math.hypot(pilot.dx, pilot.dy) > 0.2 ? { x: pl.x + pilot.dx * 10, y: pl.y + pilot.dy * 10 } : null;
-    }
-    if (pl.goal) {
-      const d = angleDiff(Math.atan2(pl.goal.y - pl.y, pl.goal.x - pl.x), pl.heading);
-      pl.heading += Math.sign(d) * Math.min(Math.abs(d), FIGHTER.turn * dt);
-    }
-    pl.x += Math.cos(pl.heading) * FIGHTER.speed * dt;
-    pl.y += Math.sin(pl.heading) * FIGHTER.speed * dt;
-    if (leaving || pl.reload > 0 || (pilot && !pilot.trigger)) return;
-
-    const ahead = (q: { x: number; y: number }, cone: number) => Math.abs(angleDiff(Math.atan2(q.y - pl.y, q.x - pl.x), pl.heading)) < cone;
-    let target: { x: number; y: number } | null = null, prey: Plane | undefined, h = 0;
-    if (rival && Math.hypot(rival.x - pl.x, rival.y - pl.y) < FIGHTER.fireRange + 4 && ahead(rival, 0.6)) {
-      target = prey = rival;
-      h = rival.h;
+      if (goal) turn(goal, FIGHTER.pilotTurn);
+      if (pilot.trigger) {
+        height = FIGHTER.diveHeight;
+        let best = FIGHTER.fireRange;
+        for (const q of this.groundTargets(foe)) if (range(q) < best && range(q) > 1.5 && Math.abs(bearing(q)) < 0.4) { best = range(q); target = q; }
+        // без цели пилот всё равно может стрелять прямо по курсу
+        target ??= { x: pl.x + Math.cos(pl.heading) * 8, y: pl.y + Math.sin(pl.heading) * 8 };
+      }
+    } else if (pl.phase === 'egress') {
+      // уходит прямо, далеко за поле, и только там разворачивается
+      if (far(pl, 11)) { pl.phase = 'approach'; pl.prey = 0; }
     } else {
-      let best = FIGHTER.fireRange;
-      for (const q of [...this.army(foe).map((e) => this.pos(e)), ...this.tanks.filter((t) => t.side === foe), ...this.drones.filter((d) => d.side === foe), ...this.tents.filter((t) => t.side === foe).map((t) => ({ x: t.c, y: t.r }))]) {
-        const d = Math.hypot(q.x - pl.x, q.y - pl.y);
-        if (d < best && d > 1.5 && ahead(q, 0.5)) { best = d; target = q; }
+      const foes = this.groundTargets(foe);
+      let prey = foes.find((q) => q.id === pl.prey);
+      if (!prey) {
+        prey = foes[Math.floor(this.random() * foes.length)];
+        pl.prey = prey?.id ?? 0;
+        pl.phase = 'approach';
+        pl.chase = !!rival && this.random() < 0.35;
+      }
+      const goal = pl.chase && rival ? rival : prey;
+      if (goal) {
+        // в пике курс почти не поправить
+        turn(goal, pl.phase === 'dive' ? FIGHTER.turn * 0.6 : FIGHTER.turn);
+        const d = range(goal), off = Math.abs(bearing(goal));
+        if (pl.phase === 'dive') {
+          height = FIGHTER.diveHeight;
+          if (d < FIGHTER.fireRange) target = goal;
+          if (pl.burst >= FIGHTER.burst || d < 3 || off > 1) pl.phase = 'egress';
+        } else if (!pl.chase && d < FIGHTER.diveFrom && d > 7 && off < 0.25) {
+          pl.phase = 'dive';
+          pl.burst = 0;
+        } else if (d < 7 && off > 0.5) pl.phase = 'egress'; // проскочил — на новый заход
       }
     }
-    // без цели пилот всё равно может стрелять прямо по курсу
-    if (!target && pilot) target = { x: pl.x + Math.cos(pl.heading) * 8, y: pl.y + Math.sin(pl.heading) * 8 };
+    pl.h += (height - pl.h) * Math.min(1, dt * 2.5);
+    pl.x += Math.cos(pl.heading) * FIGHTER.speed * dt;
+    pl.y += Math.sin(pl.heading) * FIGHTER.speed * dt;
+    if (pl.reload > 0) return;
+
+    // чужой истребитель на прицеле — бьём по нему в любой момент
+    const prey = rival && (!pilot || pilot.trigger) && range(rival) < FIGHTER.fireRange + 3 && Math.abs(bearing(rival)) < 0.6 ? rival : undefined;
+    if (prey) target = prey;
     if (!target) return;
-    pl.burst = (pl.burst + 1) % FIGHTER.burst;
-    pl.reload = pl.burst ? 0.07 : 0.35;
-    const dist = Math.hypot(target.x - pl.x, target.y - pl.y);
-    const fly = prey ? Math.max(0.05, dist / 45) : 0.28;
-    // по самолёту стреляем с упреждением
+    pl.burst++;
+    pl.reload = pilot && pl.burst % FIGHTER.burst === 0 ? 0.35 : prey && pl.burst % 6 === 0 ? 0.35 : 0.065;
+    const dist = range(target);
+    const fly = prey ? Math.max(0.05, dist / 45) : Math.max(0.12, dist / 55);
     const lead = prey ? FIGHTER.speed * fly : 0;
-    const tx = target.x + (prey ? Math.cos(prey.heading) * lead : 0) + (this.random() - 0.5) * 1.2;
-    const ty = target.y + (prey ? Math.sin(prey.heading) * lead : 0) + (this.random() - 0.5) * 1.2;
-    this.bullets.push({ id: this.nextId++, side: pl.side, x: pl.x, y: pl.y, h: pl.h, vx: (tx - pl.x) / fly, vy: (ty - pl.y) / fly, vh: (h - pl.h) / fly, left: prey ? fly * 1.3 : fly, damage: prey ? FIGHTER.airDamage : FIGHTER.damage, air: true, prey: prey?.id });
+    // два пулемёта на крыльях
+    for (const wing of [-0.7, 0.7]) {
+      const x = pl.x - Math.sin(pl.heading) * wing, y = pl.y + Math.cos(pl.heading) * wing;
+      const tx = target.x + (prey ? Math.cos(prey.heading) * lead : 0) - Math.sin(pl.heading) * wing * 0.4 + (this.random() - 0.5) * 1.1;
+      const ty = target.y + (prey ? Math.sin(prey.heading) * lead : 0) + Math.cos(pl.heading) * wing * 0.4 + (this.random() - 0.5) * 1.1;
+      this.bullets.push({ id: this.nextId++, side: pl.side, x, y, h: pl.h, vx: (tx - x) / fly, vy: (ty - y) / fly, vh: ((prey?.h ?? 0.4) - pl.h) / fly, left: prey ? fly * 1.3 : fly, damage: prey ? FIGHTER.airDamage : FIGHTER.damage, air: true, prey: prey?.id });
+    }
     this.emit({ type: 'shot', side: pl.side, x: pl.x, y: pl.y, dir: pl.heading });
   }
 

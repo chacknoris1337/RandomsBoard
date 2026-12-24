@@ -378,6 +378,39 @@ export function tentModel(side: Side): THREE.Group {
   return g;
 }
 
+/** зенитка: мешки, тумба, поворотная установка с ракетами (name: head) и локатор (name: dish) */
+export function aaModel(side: Side): THREE.Group {
+  const g = new THREE.Group();
+  const paint = std(side ? '#8a3f34' : '#4d6f52', 0.6, 0.3), bags = std('#a8966a', 0.95, 0);
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const bag = mesh(box(0.36, 0.2, 0.2), bags, Math.cos(a) * 0.55, 0.1, Math.sin(a) * 0.55);
+    bag.rotation.y = -a + Math.PI / 2;
+    g.add(bag);
+  }
+  g.add(mesh(cyl(0.3, 0.42, 0.45), paint, 0, 0.22, 0));
+  const head = new THREE.Group(), rack = new THREE.Group();
+  head.name = 'head';
+  head.position.y = 0.6;
+  head.add(mesh(box(0.45, 0.3, 0.55), paint, 0, 0, 0), mesh(box(0.1, 0.12, 0.6), TEAM[side], -0.2, 0.17, 0));
+  for (const z of [-0.36, 0.36])
+    for (const y of [-0.06, 0.16]) {
+      const tube = mesh(cyl(0.09, 0.09, 1), DARK, 0.2, y, z);
+      tube.rotation.z = -Math.PI / 2;
+      rack.add(tube, mesh(ball(0.085), std('#e8e8e8', 0.4, 0.3), 0.7, y, z));
+    }
+  rack.rotation.z = 0.7;
+  head.add(rack);
+  const dish = new THREE.Group();
+  dish.name = 'dish';
+  dish.position.set(-0.45, 0.6, 0.35);
+  const plate = mesh(cyl(0.3, 0.08, 0.1), METAL, 0, 0.55, 0);
+  plate.rotation.z = -1.1;
+  dish.add(mesh(cyl(0.03, 0.03, 0.55), METAL, 0, 0.28, 0), plate);
+  g.add(head, dish);
+  return g;
+}
+
 export function grenadeModel(): THREE.Group {
   const g = new THREE.Group();
   g.add(mesh(ball(0.2), std('#3f5a2a', 0.6, 0.4)), mesh(box(0.08, 0.14, 0.08), METAL, 0, 0.22, 0));

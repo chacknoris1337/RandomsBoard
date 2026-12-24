@@ -40,7 +40,9 @@ export class Bot {
   }
 
   private nextWish(): AbilityId {
-    let pool: AbilityId[] = ['control', 'control', 'control', 'mine', 'mine', 'bomb', 'bomb', 'fighter', 'carpet', 'reserve', 'tank', 'tank', 'drone', 'drone', 'tent', 'tent'];
+    let pool: AbilityId[] = ['control', 'control', 'control', 'mine', 'mine', 'bomb', 'bomb', 'fighter', 'carpet', 'reserve', 'tank', 'tank', 'drone', 'drone', 'tent', 'tent', 'aa'];
+    // в небе враг — зенитка нужнее
+    if (this.world.planes.some((p) => p.side !== this.side)) pool.push('aa', 'aa', 'aa');
     // самые разрушительные удары слабый бот не заказывает
     if (this.cfg.income < 0.5) pool = pool.filter((id) => id !== 'carpet' && id !== 'fighter');
     return pool[Math.floor(this.world.random() * pool.length)];
@@ -93,15 +95,18 @@ export class Bot {
   private use(id: AbilityId): boolean {
     const w = this.world, side = this.side;
     if (!w.canUse(side, id)) return false;
-    if (id === 'fighter') return w.callFighter(side);
+    // технику и постройки бот не копит без меры, чтобы телефон не захлебнулся
+    const spread = w.rules.regiments;
+    if (id === 'fighter') return w.planes.filter((p) => p.side === side && p.kind === 'fighter').length < 2 * spread && w.callFighter(side);
     if (id === 'reserve') return w.revive(side);
-    if (id === 'tank') return w.callTank(side);
+    if (id === 'tank') return w.tanks.filter((t) => t.side === side).length < 3 * spread && w.callTank(side);
     if (id === 'drone') return w.callDrone(side);
-    if (id === 'tent') {
+    if (id === 'tent' || id === 'aa') {
+      if (w.tents.filter((t) => t.side === side && t.kind === id).length >= 2 * spread) return false;
       for (let i = 0; i < 20; i++) {
         const row = w.small ? PAWN_ROW + 1 + Math.floor(w.random() * 2) : PAWN_ROW + 3 + Math.floor(w.random() * Math.max(1, SIZE / 2 - PAWN_ROW - 5));
         const c = w.small ? Math.floor(w.random() * SIZE) : Math.round(SIZE / 2 + (w.random() - 0.5) * 16);
-        if (w.placeTent(side, c, side === 0 ? row : SIZE - 1 - row)) return true;
+        if (w.placeTent(side, c, side === 0 ? row : SIZE - 1 - row, id)) return true;
       }
       return false;
     }
@@ -188,9 +193,18 @@ export class Bot {
     w.steer(this.side, (goal.x - v.x) / len, (goal.y - v.y) / len);
   }
 
+  /** когда бот сел за технику: она не исчезает сама, поэтому он из неё вылезает */
+  private boarded = 0;
+
   private drive() {
     const w = this.world;
-    if (w.control[this.side]?.vehicle) return this.ride();
+    if (w.control[this.side]?.vehicle) {
+      this.boarded ||= w.time;
+      if (w.time - this.boarded < 18) return this.ride();
+      this.boarded = 0;
+      return w.release(this.side);
+    }
+    this.boarded = 0;
     const ctl = w.control[this.side], p = w.controlled(this.side);
     if (!ctl || !p) return;
     const foe: Side = this.side === 0 ? 1 : 0;

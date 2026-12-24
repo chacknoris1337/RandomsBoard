@@ -3,7 +3,7 @@ import { MapId, mapAllowed, MAPS } from '../src/sim/maps';
 import assert from 'node:assert/strict';
 import { World } from '../src/sim/world';
 import { Bot, Difficulty } from '../src/sim/bot';
-import { ability, DOMINATION, KING_HIT, POINTS, RAM, WEAPONS, PIECES, SIZE } from '../src/sim/config';
+import { ability, DOMINATION, FIGHTER, TENT, KING_HIT, POINTS, RAM, WEAPONS, PIECES, SIZE } from '../src/sim/config';
 import { idx, movesOf } from '../src/sim/moves';
 import { distField } from '../src/sim/path';
 
@@ -90,6 +90,11 @@ for (const id of ['fighter', 'bomb', 'carpet'] as const) { // авиация
   assert.ok(id === 'fighter' ? w.callFighter(0) : w.callBomber(0, id, 16, 18));
   assert.equal(w.points[0], 1000 - ability(id).cost);
   run(w, 30);
+  if (id === 'fighter') {
+    assert.equal(w.planes.length, 1, 'истребитель не улетает по таймеру');
+    w.planes = [];
+    run(w, 3);
+  }
   assert.ok(foes.some((f) => f.hp < f.maxHp), `${id} наносит урон`);
   assert.equal(own.hp, own.maxHp, 'авиация не трогает своих');
   assert.equal(w.planes.length + w.bombs.length + w.bullets.length, 0, `${id}: самолёт улетел`);
@@ -117,9 +122,10 @@ for (const id of ['fighter', 'bomb', 'carpet'] as const) { // авиация
   run(w, 20);
   assert.ok(!foe.alive, 'танк доехал и уничтожил');
   assert.equal(own.hp, own.maxHp, 'танк не ранит своих');
-  run(w, 15);
-  assert.equal(w.tanks.length + w.shells.length, 0, 'танк уезжает по таймеру');
+  run(w, 60);
+  assert.equal(w.tanks.length, 1, 'танк остаётся на поле');
   w.cooldowns = [{}, {}];
+  w.tanks = [];
   w.callTank(0);
   w.points[1] = 0;
   const t = w.tanks[0], before = w.points[1];
@@ -322,7 +328,9 @@ for (const id of ['fighter', 'bomb', 'carpet'] as const) { // авиация
   const w = empty(); kings(w);
   w.points[0] = 1000;
   assert.ok(w.placeTent(0, 10, 8));
-  assert.ok(!w.placeTent(0, 12, 8), 'палатка одна');
+  w.cooldowns = [{}, {}];
+  assert.ok(w.placeTent(0, 25, 4), 'палаток может быть несколько');
+  w.tents.pop();
   run(w, 20);
   const soldiers = w.army(0).filter((p) => p.type === 's');
   assert.ok(soldiers.length >= 2);
@@ -335,9 +343,45 @@ for (const id of ['fighter', 'bomb', 'carpet'] as const) { // авиация
   w.takeControl(0, s.id);
   assert.equal(w.control[0]!.weapon, 'rifle');
   run(w, 40);
-  assert.equal(w.tents.length, 0, 'палатка сворачивается');
+  assert.equal(w.tents.length, 1, 'палатка не исчезает сама');
+  assert.ok(w.army(0).filter((p) => p.type === 's' && p.home === w.tents[0].id).length <= TENT.maxSoldiers);
   w.damage(s, 999);
   assert.ok(!w.fallen[0].some((f) => f.type === 's'), 'солдаты не возрождаются');
+}
+
+{ // ПВО сбивает истребитель и бомбардировщик
+  for (const id of ['fighter', 'bomb'] as const) {
+    seed = 11;
+    const w = empty(); kings(w);
+    w.points[0] = w.points[1] = 1000;
+    for (const c of [10, 16, 22]) { w.cooldowns = [{}, {}]; assert.ok(w.placeTent(0, c, 12, 'aa')); }
+    put(w, 'p', 0, 16, 14);
+    w.points[1] = 1000;
+    assert.ok(id === 'fighter' ? w.callFighter(1) : w.callBomber(1, id, 16, 14));
+    let downed = 0;
+    for (let t = 0; t < 30; t += 1 / 60) {
+      w.update(1 / 60);
+      downed += w.events.filter((e) => e.type === 'planedown').length;
+      w.events.length = 0;
+    }
+    assert.equal(downed, 1, `ПВО сбивает: ${id}`);
+    assert.equal(w.tents.filter((t) => t.kind === 'aa').length + w.tents.filter((t) => t.kind === 'tent').length, w.tents.length);
+  }
+}
+{ // истребитель пикирует, стреляет очередью и уходит за поле
+  seed = 3;
+  const w = empty(); kings(w).forEach((k) => (k.hp = k.maxHp = 1e6));
+  w.points[0] = 1000;
+  w.callFighter(0);
+  const seen = new Set<string>();
+  let low = 99;
+  for (let t = 0; t < 40; t += 1 / 60) {
+    w.update(1 / 60);
+    seen.add(w.planes[0].phase);
+    low = Math.min(low, w.planes[0].h);
+    w.events.length = 0;
+  }
+  assert.ok(seen.has('dive') && seen.has('egress') && low < FIGHTER.height - 1, 'пике и уход');
 }
 
 // карты: все клетки связаны, армии не в камнях, а боты доигрывают партии на 8×8
@@ -406,7 +450,10 @@ for (const mode of ['classic', 'sapper', 'domination'] as const) {
   run(1);
   assert.ok(w.events.some((e) => e.type === 'shot'), 'истребитель стреляет по команде');
   run(30);
-  assert.equal(w.control[0], null, 'техника ушла — управление снято');
+  assert.ok(w.planes.includes(plane), 'истребитель не исчезает по таймеру');
+  w.damage; w.planes = [];
+  run(0.1);
+  assert.equal(w.control[0], null, 'самолёта нет — управление снято');
 }
 
 // бот против бота
@@ -467,7 +514,8 @@ for (const mode of ['sapper', 'domination', 'total'] as const) {
   }
   console.log(mode.padEnd(10), results.join(' | '));
 }
+console.log('средняя', Math.round(durations.reduce((a, b) => a + b) / durations.length), 'с');
 assert.ok(durations.reduce((a, b) => a + b) / durations.length >= 180, 'партии в среднем не короче трёх минут');
 console.log('способности:', [...used].join(', '));
-assert.equal(used.size, 9, 'бот пользуется всеми способностями');
+assert.equal(used.size, 10, 'бот пользуется всеми способностями');
 console.log('OK');
