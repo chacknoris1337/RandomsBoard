@@ -426,6 +426,10 @@ function toggleSettings() {
 $('settings-open').onclick = toggleSettings;
 $('home-settings').onclick = toggleSettings;
 $('settings-close').onclick = toggleSettings;
+document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((tab) => (tab.onclick = () => {
+  document.querySelectorAll<HTMLElement>('[data-tab]').forEach((n) => n.classList.toggle('active', n === tab));
+  document.querySelectorAll<HTMLElement>('[data-pane]').forEach((n) => n.classList.toggle('active', n.dataset.pane === tab.dataset.tab));
+}));
 
 // Safari знает только префиксные имена, а на iPhone полного экрана для страниц нет вовсе
 const doc = document as Document & { webkitFullscreenElement?: Element; webkitExitFullscreen?: () => void };
@@ -483,11 +487,29 @@ function setWatching(on: boolean) {
   view.resize();
 }
 $('stage').addEventListener('click', () => {
-  if (document.body.classList.contains('menu')) setWatching(!document.body.classList.contains('watch'));
+  if (document.body.classList.contains('menu')) go(() => setWatching(!document.body.classList.contains('watch')));
 });
 addEventListener('keydown', (e) => {
-  if (e.code === 'Escape' && document.body.classList.contains('watch') && !$('settings').classList.contains('open')) setWatching(false);
+  if (e.code === 'Escape' && document.body.classList.contains('watch') && !$('settings').classList.contains('open')) go(() => setWatching(false));
 });
+
+/** смена экрана за занавесом: закрыли, переставили, открыли */
+let changing = false;
+function go(change: () => void) {
+  if (changing) return;
+  changing = true;
+  $('curtain').classList.add('on');
+  setTimeout(() => {
+    change();
+    // даём новому экрану нарисоваться, пока он ещё закрыт
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      $('curtain').classList.remove('on');
+      changing = false;
+    }));
+  }, 260);
+}
+const enterGame = () => { unlockSound(); go(start); };
+const enterMenu = () => go(showMenu);
 
 function newDemo() {
   world = new World(Math.random, true, mode);
@@ -609,7 +631,7 @@ function openMaps() {
     name.textContent = MAPS[id].name;
     desc.textContent = !allowed ? 'три полка сюда не помещаются' : id === 'random' ? `по умолчанию · ${mode === 'sapper' ? 'без камней' : MAPS[id].desc}` : MAPS[id].desc;
     b.append(mapPreview(id), name, desc);
-    b.onclick = () => { map = id; start(); };
+    b.onclick = () => { map = id; enterGame(); };
     return b;
   }));
   $('maps').classList.add('open');
@@ -626,8 +648,8 @@ function toggleSound() {
 }
 $('mute').onclick = toggleSound;
 $('home-sound').onclick = toggleSound;
-$('menu').onclick = showMenu;
-$('restart').onclick = start;
+$('menu').onclick = enterMenu;
+$('restart').onclick = enterGame;
 
 function finish(winner: Side | null) {
   const title = winner === 0 ? '🎉 Победа!' : winner === 1 ? '🤖 Бот победил' : '🤝 Ничья';
@@ -640,8 +662,8 @@ function finish(winner: Side | null) {
     if (world !== session || !running) return;
     running = false;
     modal(`<h2>${title}</h2><p>${why} Партия длилась ${clock(world.time)}.</p><div class="row"><button class="primary" id="again">Ещё раз</button><button id="tomenu">В меню</button></div>`);
-    $('again').onclick = start;
-    $('tomenu').onclick = showMenu;
+    $('again').onclick = enterGame;
+    $('tomenu').onclick = enterMenu;
   }, 1400);
 }
 

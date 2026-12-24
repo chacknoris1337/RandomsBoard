@@ -1,6 +1,7 @@
 /** Рисует World: каждый кадр синхронизирует сцену с симуляцией и проигрывает эффекты событий. */
 import * as THREE from 'three';
 import { Cinema } from './cinema';
+import { skyTexture } from './sky';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { BOMB, CARPET, DRONE, FIGHTER, FLAME, GRENADE, PAWN_ROW, Side, SIZE, TANK, TENT } from '../sim/config';
 import type { Move } from '../sim/moves';
@@ -137,7 +138,7 @@ export class View {
   constructor(private host: HTMLElement) {
     this.renderer.shadowMap.enabled = true;
     host.appendChild(this.renderer.domElement);
-    this.scene.background = new THREE.Color('#121722');
+    this.scene.background = skyTexture();
     this.scene.add(new THREE.HemisphereLight('#dfeaff', '#2a2620', 1.5));
     const sun = new THREE.DirectionalLight('#fff1d8', 1.9);
     sun.position.set(-14, 30, 16);
@@ -224,6 +225,7 @@ export class View {
     rim.position.y = -0.42;
     this.board.add(top, rim);
   }
+
 
   private syncHints(world: World) {
     const source = world.minefield;

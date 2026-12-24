@@ -97,19 +97,29 @@
     <div id="settings">
       <div class="card">
         <h2>⚙️ Настройки</h2>
-        <div class="setting"><label for="level">Сложность бота: <b id="level-value"></b></label><input type="range" id="level" min="0" max="4" step="1"><div class="range-ends"><span>Невинный</span><span>Невозможный</span></div></div>
-        <p class="level-note" id="level-later" hidden>Новая сложность начнёт действовать со следующей партии.</p>
-        <div class="setting"><label>Качество графики</label><div class="seg" data-setting="preset"><button data-value="low">Низкое</button><button data-value="mid">Среднее</button><button data-value="high">Высокое</button></div></div>
-        <div class="setting"><label>Чёткость</label><div class="seg" data-setting="resolution"><button data-value="low">Низкая</button><button data-value="mid">Средняя</button><button data-value="high">Высокая</button></div></div>
-        <div class="setting"><label>Тени</label><div class="seg" data-setting="shadows"><button data-value="off">Выкл</button><button data-value="soft">Мягкие</button><button data-value="sharp">Чёткие</button></div></div>
-        <div class="setting"><label>Взрывы и дым</label><div class="seg" data-setting="effects"><button data-value="low">Мало</button><button data-value="mid">Средне</button><button data-value="high">Много</button></div></div>
-        <div class="setting"><label>Тряска камеры</label><div class="seg" data-setting="shake"><button data-value="on">Вкл</button><button data-value="off">Выкл</button></div></div>
-        <div class="setting"><label>Поле</label><div class="seg" data-setting="board"><button data-value="auto">По режиму</button><button data-value="wood">Дерево</button><button data-value="gray">Серое</button></div></div>
-        <button id="fullscreen">⛶ Полный экран</button>
-        <p id="fullscreen-note" hidden></p>
+        <div class="tabs" role="tablist"><button class="active" data-tab="game">♞ Игра</button><button data-tab="graphics">✨ Графика</button><button data-tab="view">👁️ Вид</button></div>
+        <div class="panes">
+          <div class="pane active" data-pane="game">
+            <div class="setting"><label for="level">Сложность бота: <b id="level-value"></b></label><input type="range" id="level" min="0" max="4" step="1"><div class="range-ends"><span>Невинный</span><span>Невозможный</span></div></div>
+            <p class="level-note" id="level-later" hidden>Новая сложность начнёт действовать со следующей партии.</p>
+          </div>
+          <div class="pane" data-pane="graphics">
+            <div class="setting"><label>Качество графики</label><div class="seg" data-setting="preset"><button data-value="low">Низкое</button><button data-value="mid">Среднее</button><button data-value="high">Высокое</button></div></div>
+            <div class="setting"><label>Чёткость</label><div class="seg" data-setting="resolution"><button data-value="low">Низкая</button><button data-value="mid">Средняя</button><button data-value="high">Высокая</button></div></div>
+            <div class="setting"><label>Тени</label><div class="seg" data-setting="shadows"><button data-value="off">Выкл</button><button data-value="soft">Мягкие</button><button data-value="sharp">Чёткие</button></div></div>
+            <div class="setting"><label>Взрывы и дым</label><div class="seg" data-setting="effects"><button data-value="low">Мало</button><button data-value="mid">Средне</button><button data-value="high">Много</button></div></div>
+          </div>
+          <div class="pane" data-pane="view">
+            <div class="setting"><label>Поле</label><div class="seg" data-setting="board"><button data-value="auto">По режиму</button><button data-value="wood">Дерево</button><button data-value="gray">Серое</button></div></div>
+            <div class="setting"><label>Тряска камеры</label><div class="seg" data-setting="shake"><button data-value="on">Вкл</button><button data-value="off">Выкл</button></div></div>
+            <button id="fullscreen">⛶ Полный экран</button>
+            <p id="fullscreen-note" hidden></p>
+          </div>
+        </div>
         <button class="primary" id="settings-close">Готово</button>
       </div>
     </div>
+    <div id="curtain" aria-hidden="true"><span>♞</span><b>Шахматный фронт</b></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
