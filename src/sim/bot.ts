@@ -1,5 +1,5 @@
 /** Бот пользуется ровно теми же методами World и платит те же очки, что и игрок. */
-import { ability, AbilityId, BOMB, CARPET, DRONE, FLAME, GRENADE, GUN, PAWN_ROW, PIECES, RIFLE, ROCKET, Side, SIZE, TANK, WeaponId } from './config';
+import { AA, TENT, ability, AbilityId, BOMB, CARPET, DRONE, FLAME, GRENADE, GUN, PAWN_ROW, PIECES, RIFLE, ROCKET, Side, SIZE, TANK, WeaponId } from './config';
 import { attacked, idx, inside } from './moves';
 import { distField } from './path';
 import { pathRisk } from './auto';
@@ -12,22 +12,22 @@ export type Difficulty = (typeof DIFFICULTIES)[number];
 interface Level { think: number; step: number; aimError: number; save: number; fire: number; income: number }
 const LEVEL: Level[] = [
   { think: 8, step: 4, aimError: 6, save: 0, fire: 0.15, income: 0.25 },
-  { think: 1.6, step: 1, aimError: 1.6, save: 0.7, fire: 1, income: 1 },
-  { think: 0.7, step: 0.6, aimError: 0.6, save: 0.95, fire: 1, income: 1.35 },
-  { think: 0.4, step: 0.42, aimError: 0.2, save: 1, fire: 1, income: 1.9 },
+  { think: 2, step: 1.25, aimError: 1.95, save: 0.58, fire: 0.88, income: 0.88 },
+  { think: 0.85, step: 0.68, aimError: 0.8, save: 0.9, fire: 1, income: 1.2 },
+  { think: 0.53, step: 0.5, aimError: 0.33, save: 1, fire: 1, income: 1.57 },
   { think: 0.2, step: 0.3, aimError: 0, save: 1, fire: 1, income: 3 },
 ];
 /** на телефоне игрок управляется медленнее — бот тоже чуть сбавляет */
 const PHONE: Level[] = [
   { think: 12, step: 5, aimError: 7, save: 0, fire: 0.1, income: 0.15 },
-  { think: 3, step: 1.6, aimError: 2.8, save: 0.5, fire: 0.7, income: 0.8 },
-  { think: 1.4, step: 1, aimError: 1.4, save: 0.8, fire: 0.9, income: 1.15 },
-  { think: 0.7, step: 0.6, aimError: 0.5, save: 1, fire: 1, income: 1.6 },
+  { think: 3.5, step: 1.9, aimError: 3.1, save: 0.4, fire: 0.6, income: 0.72 },
+  { think: 1.88, step: 1.27, aimError: 1.82, save: 0.7, fire: 0.8, income: 0.97 },
+  { think: 0.92, step: 0.75, aimError: 0.75, save: 0.95, fire: 0.97, income: 1.36 },
   { think: 0.25, step: 0.35, aimError: 0, save: 1, fire: 1, income: 2.8 },
 ];
 
 /** мастерство «подстраивающегося» бота: дробный номер уровня от START_SKILL до MAX_SKILL */
-export const START_SKILL = 1.5, MIN_SKILL = 0.7, MAX_SKILL = 4;
+export const START_SKILL = 1.3, MIN_SKILL = 0.7, MAX_SKILL = 4;
 export const clampSkill = (v: number) => (Number.isFinite(v) ? Math.max(MIN_SKILL, Math.min(MAX_SKILL, v)) : START_SKILL);
 
 function between(table: Level[], skill: number): Level {
@@ -173,7 +173,7 @@ export class Bot {
       return false;
     }
     if (id === 'bomb' || id === 'carpet') {
-      const t = this.cluster(w.blast(id === 'bomb' ? BOMB.radius : CARPET.length / 3));
+      const t = this.cluster(w.blast(id === 'bomb' ? BOMB.radius : CARPET.length / 3), id === 'bomb' ? BOMB.damage : CARPET.damage * 2);
       return !!t && w.callBomber(side, id, t.c, t.r);
     }
     if (id === 'mine') {
@@ -208,7 +208,7 @@ export class Bot {
     if (!d) return void (this.droneAim = null);
     if ((this.droneThink -= dt) <= 0 || !this.droneAim) {
       this.droneThink = this.cfg.think / 2;
-      this.droneAim = this.cluster(w.blast(DRONE.radius));
+      this.droneAim = this.cluster(w.blast(DRONE.radius), DRONE.damage);
     }
     const t = this.droneAim;
     if (!t) return;
@@ -216,16 +216,30 @@ export class Bot {
     else w.sendDrone(this.side, t.c, t.r);
   }
 
-  private cluster(radius: number) {
-    let best: Piece | null = null, top = 0;
-    for (const e of this.enemies()) {
-      let s = 0;
-      for (const o of this.enemies()) if (Math.hypot(o.c - e.c, o.r - e.r) < radius) s += PIECES[o.type].value;
-      if (s > top) { top = s; best = e; }
+  /** куда ударить взрывом: где он уничтожит больше всего, а не где стоит самая дорогая фигура */
+  private cluster(radius: number, damage: number) {
+    const w = this.world, foe: Side = this.side === 0 ? 1 : 0;
+    const targets = [
+      // король стоит дорого, но взрыв снимает ему лишь малую долю — кроме добивающего удара
+      ...this.enemies().map((e) => ({ c: e.c, r: e.r, hp: e.hp, max: e.maxHp, value: PIECES[e.type].value, king: e.type === 'k' })),
+      ...w.tanks.filter((t) => t.side === foe).map((t) => ({ c: t.x, r: t.y, hp: t.hp, max: TANK.hp, value: 160, king: false })),
+      ...w.tents.filter((t) => t.side === foe).map((t) => ({ c: t.c, r: t.r, hp: t.hp, max: t.kind === 'aa' ? AA.hp : TENT.hp, value: 70, king: false })),
+    ];
+    let best: (typeof targets)[number] | null = null, top = 0;
+    for (const at of targets) {
+      let score = 0;
+      for (const o of targets) {
+        const d = Math.hypot(o.c - at.c, o.r - at.r);
+        if (d > radius) continue;
+        const dealt = damage * (1 - 0.6 * (d / radius));
+        if (dealt >= o.hp) score += o.king ? 10000 : o.value;
+        else score += o.value * (dealt / o.max) * (o.king ? 1 : 0.6);
+      }
+      if (score > top) { top = score; best = at; }
     }
     if (!best) return null;
-    const err = () => Math.round((this.world.random() - 0.5) * 2 * this.cfg.aimError);
-    const clamp = (v: number) => Math.max(0, Math.min(SIZE - 1, v));
+    const err = () => (this.world.random() - 0.5) * 2 * this.cfg.aimError;
+    const clamp = (v: number) => Math.max(0, Math.min(SIZE - 1, Math.round(v)));
     return { c: clamp(best.c + err()), r: clamp(best.r + err()) };
   }
 
