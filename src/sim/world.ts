@@ -1,6 +1,6 @@
 /** Вся игра в реальном времени без графики: update(dt) двигает мир и складывает события. */
 import {
-  ability, AbilityId, BOMB, CARPET, CRATES, GRENADE, RIFLE, SOLDIER, TENT, WeaponId, WEAPONS, FIGHTER, FLAME, GUN, KING_HIT, MANUAL_COOLDOWN,
+  ability, AbilityId, BOMB, CARPET, CRATES, GRENADE, RIFLE, ROCKET, SOLDIER, TENT, WeaponId, WEAPONS, FIGHTER, FLAME, GUN, KING_HIT, MANUAL_COOLDOWN,
   KING_SHIELD, MINE, MOVE_TIME, DRONE, ROCKS, RESPAWN, REVIVE_SHIELD, TANK, PIECES, DOMINATION, MODES, ModeId, PAWN_ROW, SAPPER, setBoard, START_COL, PieceType, POINTS, Side, SIZE,
 } from './config';
 import { MapId, mapAllowed, MAPS } from './maps';
@@ -30,7 +30,7 @@ export interface Piece extends Unit {
 export interface Fallen { type: PieceType; c: number; r: number }
 export interface Tank { id: number; side: Side; x: number; y: number; heading: number; turret: number; hp: number; left: number; reload: number }
 export interface Drone { id: number; side: Side; x: number; y: number; dx: number; dy: number; goal: { x: number; y: number } | null; hp: number; left: number }
-export interface Shell { id: number; side: Side; x: number; y: number; tx: number; ty: number; left: number }
+export interface Shell { id: number; side: Side; x: number; y: number; tx: number; ty: number; left: number; rocket?: boolean }
 export type VehicleKind = 'tank' | 'fighter';
 /** vehicle — управляется техника, а не фигура; dx, dy — куда её ведут */
 export interface Control { id: number; weapon: WeaponId | null; ammo: number; trigger: boolean; aimC: number; aimR: number; reload: number; vehicle?: VehicleKind; dx: number; dy: number }
@@ -67,6 +67,7 @@ export type GameEvent =
   | { type: 'revive'; piece: Piece; auto: boolean }
   | { type: 'cannon'; x: number; y: number; dir: number }
   | { type: 'wreck'; tank: Tank }
+  | { type: 'rocket'; side: Side; x: number; y: number; dir: number }
   | { type: 'planedown'; plane: Plane }
   | { type: 'dronedown'; x: number; y: number; side: Side }
   | { type: 'zone'; zone: Zone; side: Side }
@@ -743,18 +744,34 @@ export class World {
     }
   }
 
+  /** снаряды танков и ракеты: взрываются о первого встречного врага, о камень или в конце пути */
   private updateShells(dt: number) {
     for (const s of this.shells) {
-      const k = Math.min(1, dt / s.left);
-      s.x += (s.tx - s.x) * k;
-      s.y += (s.ty - s.y) * k;
-      s.left -= dt;
-      if (isRock(this.grid, Math.round(s.x), Math.round(s.y))) {
+      const speed = s.rocket ? ROCKET.speed : TANK.shellSpeed;
+      // мелкими шагами, чтобы не проскочить сквозь фигуру
+      const steps = Math.ceil((speed * dt) / 0.3) || 1;
+      const h = dt / steps;
+      for (let i = 0; i < steps && s.left > 0; i++) {
+        const k = Math.min(1, h / s.left);
+        s.x += (s.tx - s.x) * k;
+        s.y += (s.ty - s.y) * k;
+        s.left -= h;
+        if (s.left > 1e-4 && !isRock(this.grid, Math.round(s.x), Math.round(s.y)) && !this.touches(s)) continue;
         s.left = 0;
-        this.explode(s.x, s.y, TANK.radius, TANK.damage, s.side, true);
-      } else if (s.left <= 0) this.explode(s.tx, s.ty, TANK.radius, TANK.damage, s.side, true);
+        const { radius, damage } = s.rocket ? ROCKET : TANK;
+        this.explode(s.x, s.y, radius, damage, s.side, true);
+      }
     }
     this.shells = this.shells.filter((s) => s.left > 0);
+  }
+
+  /** задел ли снаряд кого-то из врагов */
+  private touches(s: Shell) {
+    const near = (x: number, y: number, reach: number) => Math.hypot(x - s.x, y - s.y) < reach;
+    return this.pieces.some((p) => { if (!p.alive || p.side === s.side) return false; const q = this.pos(p); return near(q.x, q.y, 0.6); })
+      || this.tanks.some((t) => t.side !== s.side && near(t.x, t.y, 1))
+      || this.tents.some((t) => t.side !== s.side && near(t.c, t.r, 0.8))
+      || this.drones.some((d) => d.side !== s.side && near(d.x, d.y, 0.8));
   }
 
   private pay(side: Side, id: AbilityId) {
@@ -937,6 +954,12 @@ export class World {
         ctl.ammo--;
         const spread = ctl.weapon === 'gun' ? (this.random() - 0.5) * GUN.spread * 2 : 0;
         this.fire(side, from.x, from.y, dir + spread, gun.speed, gun.range, gun.damage);
+      } else if (ctl.weapon === 'rocket') {
+        if (ctl.reload > 0) continue;
+        ctl.reload = ROCKET.rate;
+        ctl.ammo--;
+        this.shells.push({ id: this.nextId++, side, x: from.x, y: from.y, tx: from.x + Math.cos(dir) * ROCKET.range, ty: from.y + Math.sin(dir) * ROCKET.range, left: ROCKET.range / ROCKET.speed, rocket: true });
+        this.emit({ type: 'rocket', side, x: from.x, y: from.y, dir });
       } else if (ctl.weapon === 'grenade') {
         if (ctl.reload > 0) continue;
         const d = Math.min(GRENADE.range, Math.hypot(ctl.aimC - from.x, ctl.aimR - from.y));

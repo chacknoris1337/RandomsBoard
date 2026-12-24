@@ -95,7 +95,7 @@ export function pieceModel(type: PieceType, side: Side): THREE.Group {
 }
 
 /** Модели оружия смотрят вдоль +X. */
-export function weaponModel(kind: 'gun' | 'flame' | 'rifle' | 'grenade'): THREE.Group {
+export function weaponModel(kind: 'gun' | 'flame' | 'rifle' | 'grenade' | 'rocket'): THREE.Group {
   const g = new THREE.Group();
   const barrel = (r: number, len: number, x: number, m: THREE.Material) => {
     const b = mesh(cyl(r, r, len), m, x, 0, 0);
@@ -104,6 +104,9 @@ export function weaponModel(kind: 'gun' | 'flame' | 'rifle' | 'grenade'): THREE.
   };
   if (kind === 'grenade') {
     g.add(mesh(ball(0.16), std('#3f5a2a', 0.6, 0.4), 0.45, 0, 0));
+  } else if (kind === 'rocket') {
+    const green = std('#4d6b34', 0.55, 0.4);
+    g.add(barrel(0.13, 1.1, 0.45, green), barrel(0.17, 0.14, 1.02, DARK), barrel(0.17, 0.18, -0.14, DARK), mesh(ball(0.11), std('#c0392b', 0.4, 0.4), 1.08, 0, 0), mesh(box(0.1, 0.26, 0.09), DARK, 0.4, -0.2, 0));
   } else if (kind === 'rifle') {
     g.add(barrel(0.04, 1.2, 0.85, DARK), mesh(box(0.55, 0.14, 0.11), std('#6b4a2b'), 0.12, -0.04, 0), mesh(box(0.22, 0.08, 0.08), METAL, 0.6, 0.09, 0));
   } else if (kind === 'gun') {
@@ -378,5 +381,16 @@ export function tentModel(side: Side): THREE.Group {
 export function grenadeModel(): THREE.Group {
   const g = new THREE.Group();
   g.add(mesh(ball(0.2), std('#3f5a2a', 0.6, 0.4)), mesh(box(0.08, 0.14, 0.08), METAL, 0, 0.22, 0));
+  return g;
+}
+
+/** летящая ракета, нос вдоль +X */
+export function rocketModel(): THREE.Group {
+  const g = new THREE.Group(), red = std('#c0392b', 0.4, 0.4);
+  const body = mesh(cyl(0.11, 0.11, 0.6), std('#d8dde3', 0.4, 0.5));
+  body.rotation.z = Math.PI / 2;
+  const nose = mesh(new THREE.ConeGeometry(0.11, 0.28, 12), red, 0.44, 0, 0);
+  nose.rotation.z = -Math.PI / 2;
+  g.add(body, nose, mesh(box(0.18, 0.4, 0.03), red, -0.25, 0, 0), mesh(box(0.18, 0.03, 0.4), red, -0.25, 0, 0));
   return g;
 }

@@ -4,7 +4,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { BOMB, CARPET, DRONE, FIGHTER, FLAME, GRENADE, PAWN_ROW, Side, SIZE, TANK, TENT } from '../sim/config';
 import type { Move } from '../sim/moves';
 import { GameEvent, Piece, World } from '../sim/world';
-import { bombModel, crateModel, droneModel, grenadeModel, rockModel, tentModel, mineModel, pieceModel, planeModel, SIDE_COLOR, tankModel, weaponModel } from './models';
+import { bombModel, crateModel, droneModel, grenadeModel, rockModel, tentModel, mineModel, pieceModel, planeModel, rocketModel, SIDE_COLOR, tankModel, weaponModel } from './models';
 import { Particles } from './particles';
 import type { Graphics } from '../ui/settings';
 
@@ -542,13 +542,17 @@ export class View {
       tv.bar.scale.set(2 * Math.max(0, t.hp / TANK.hp), 0.16, 1);
     }
     for (const [id, tv] of this.tanks) if (!seen.has(id)) { this.scene.remove(tv.group); this.tanks.delete(id); }
-    this.syncMap(world.shells, this.shells, () => {
+    this.syncMap(world.shells, this.shells, (shell) => {
+      if (shell.rocket) return rocketModel();
       const g = new THREE.Group();
       g.add(new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 8), new THREE.MeshBasicMaterial({ color: '#ffd27a' })));
       return g;
     }, (s, g) => {
-      g.position.set(wx(s.x), 0.9, wz(s.y));
+      g.position.set(wx(s.x), s.rocket ? AIM_HEIGHT : 0.9, wz(s.y));
+      if (Math.hypot(s.tx - s.x, s.ty - s.y) > 0.1) g.rotation.y = Math.atan2(s.ty - s.y, s.tx - s.x);
       this.fx.spawn({ pos: g.position.clone(), life: 0.25, size: 0.4, end: 0.1, color: '#ff9a30', glow: true });
+      // за ракетой тянется дым
+      if (s.rocket) this.fx.spawn({ pos: g.position.clone(), life: 0.6, size: 0.25, end: 0.8, color: '#c9c6bd', alpha: 0.45 });
     });
   }
 
@@ -883,6 +887,9 @@ export class View {
         }
         break;
       }
+      case 'rocket':
+        this.fx.spawn({ pos: v(wx(e.x) - Math.cos(e.dir) * 0.4, AIM_HEIGHT, wz(e.y) + Math.sin(e.dir) * 0.4), life: 0.2, size: 1.1, color: '#ffb040', glow: true });
+        break;
       case 'shot': {
         // у истребителя свои трассеры, вспышка нужна только наземным стволам
         if (world.planes.some((p) => p.x === e.x && p.y === e.y)) break;

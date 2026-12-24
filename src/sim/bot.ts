@@ -1,5 +1,5 @@
 /** Бот пользуется ровно теми же методами World и платит те же очки, что и игрок. */
-import { ability, AbilityId, BOMB, CARPET, DRONE, FLAME, GRENADE, GUN, PAWN_ROW, PIECES, RIFLE, Side, SIZE, TANK, WeaponId } from './config';
+import { ability, AbilityId, BOMB, CARPET, DRONE, FLAME, GRENADE, GUN, PAWN_ROW, PIECES, RIFLE, ROCKET, Side, SIZE, TANK, WeaponId } from './config';
 import { attacked, idx, inside } from './moves';
 import { distField } from './path';
 import { pathRisk } from './auto';
@@ -73,7 +73,7 @@ export class Bot {
     if (p.type === 'k' && !w.isInCheck(this.side)) return w.release(this.side);
     if (ctl.weapon && this.crate(p, 10)) return;
     if (w.arm(this.side, this.weaponWish)) {
-      const pool: WeaponId[] = ['rifle', 'rifle', 'gun', 'flame', 'grenade'];
+      const pool: WeaponId[] = ['rifle', 'rifle', 'gun', 'flame', 'grenade', 'rocket'];
       this.weaponWish = pool[Math.floor(w.random() * pool.length)];
     }
   }
@@ -191,7 +191,7 @@ export class Bot {
     const enemies = this.enemies();
     if (!enemies.length) return;
     const loaded = ctl.ammo > 0 ? ctl.weapon : null;
-    const range = loaded === 'gun' ? GUN.range - 1 : loaded === 'rifle' ? RIFLE.range - 6 : loaded === 'flame' ? FLAME.range - 0.5 : loaded === 'grenade' ? GRENADE.range - 0.5 : 0;
+    const range = loaded === 'gun' ? GUN.range - 1 : loaded === 'rifle' ? RIFLE.range - 6 : loaded === 'flame' ? FLAME.range - 0.5 : loaded === 'rocket' ? ROCKET.range - 2 : loaded === 'grenade' ? GRENADE.range - 0.5 : 0;
     // кончились патроны — идём за ящиком
     const crate = ctl.weapon && !loaded ? this.crate(p, 14) : undefined;
     const d = (e: Piece) => Math.hypot(e.c - p.c, e.r - p.r);

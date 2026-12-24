@@ -58,7 +58,7 @@ const kings = (w: World) => [put(w, 'k', 0, 0, 0), put(w, 'k', 1, 31, 31)];
   w.release(0);
   assert.equal(w.control[0], null);
 }
-for (const kind of ['gun', 'flame', 'rifle'] as const) { // оружие
+for (const kind of ['gun', 'flame', 'rifle', 'rocket'] as const) { // оружие
   const w = empty(); kings(w);
   const me = put(w, 'r', 0, 10, 10), foe = put(w, 'n', 1, 10, 14), friend = put(w, 'p', 0, 10, 12);
   w.points[0] = 1000;
@@ -281,6 +281,19 @@ for (const id of ['fighter', 'bomb', 'carpet'] as const) { // авиация
   assert.equal(w.control[0]!.weapon, null);
   run(w, 2);
   assert.ok(!foe.alive);
+}
+{ // снаряд танка под управлением взрывается о фигуру, не долетая до прицела
+  const w = empty(); kings(w);
+  w.points[0] = 1000;
+  assert.ok(w.callTank(0));
+  const tank = w.tanks[0];
+  Object.assign(tank, { x: 10, y: 10, heading: Math.PI / 2, turret: Math.PI / 2, reload: 0 });
+  const near = put(w, 'n', 1, 10, 14);
+  assert.ok(w.takeControl(0, tank.id));
+  Object.assign(w.control[0]!, { trigger: true, aimC: 10, aimR: 20 });
+  run(w, 0.6);
+  assert.ok(!near.alive, 'взрыв о фигуру на пути');
+  assert.equal(w.shells.length, 0);
 }
 { // палатка выпускает солдат, солдат ходит во все стороны и стреляет
   const w = empty(); kings(w);

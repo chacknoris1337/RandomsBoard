@@ -2,7 +2,7 @@ import './style.css';
 import { Overlay, TOUCH, View } from './render/view';
 import { MapId, mapAllowed, MAPS } from './sim/maps';
 import { Graphics, loadGraphics, PRESETS, saveGraphics } from './ui/settings';
-import { ABILITIES, ability, AbilityDef, AbilityId, DOMINATION, FIGHTER, FLAME, GRENADE, GUN, ModeId, MODES, PIECES, RIFLE, Side, SIZE, TANK, WeaponId, WEAPONS } from './sim/config';
+import { ABILITIES, ability, AbilityDef, AbilityId, DOMINATION, FIGHTER, FLAME, GRENADE, GUN, ModeId, MODES, PIECES, RIFLE, ROCKET, Side, SIZE, TANK, WeaponId, WEAPONS } from './sim/config';
 import { Bot, Difficulty } from './sim/bot';
 import { GameEvent, World } from './sim/world';
 import { play, sound, unlockSound } from './ui/sound';
@@ -76,7 +76,7 @@ const radioButton = makeButton('abilities', '📻', String(main.length + 1), 'Р
 for (const [i, a] of calls.entries()) buttons.set(a.id, makeButton('radio-items', a.icon, String(i + 1), a.name, String(a.cost), a.desc, () => choose(a.id)));
 
 const WEAPON_IDS = Object.keys(WEAPONS) as WeaponId[];
-const WEAPON_KEYS = ['7', '8', '9', '0'];
+const WEAPON_KEYS = ['7', '8', '9', '0', '-'];
 const weaponButtons = WEAPON_IDS.map((id, i) => {
   const w = WEAPONS[id];
   return makeButton('weapon-items', w.icon, WEAPON_KEYS[i], w.name, String(w.cost), w.desc, () => arm(id));
@@ -285,7 +285,7 @@ function aimAlong(v: { x: number; y: number }) {
   const dir = view.screenToBoard(v.x, -v.y), len = Math.hypot(dir.x, dir.y), pull = Math.hypot(v.x, v.y);
   if (!len) return;
   const reach = ctl.weapon === 'grenade' ? GRENADE.range * Math.min(1, (pull - AIM_DEAD) / (1 - AIM_DEAD) + 0.2)
-    : ctl.weapon === 'flame' ? FLAME.range : ctl.weapon === 'gun' ? GUN.range : ctl.vehicle ? TANK.range : RIFLE.range;
+    : ctl.weapon === 'flame' ? FLAME.range : ctl.weapon === 'rocket' ? ROCKET.range : ctl.weapon === 'gun' ? GUN.range : ctl.vehicle ? TANK.range : RIFLE.range;
   ctl.aimC = p.c + (dir.x / len) * reach;
   ctl.aimR = p.r + (dir.y / len) * reach;
 }
@@ -316,7 +316,7 @@ function autoAim() {
   }
   const ctl = world.control[0], p = world.controlled(0);
   if (!ctl || !p) return;
-  const range = ctl.weapon === 'grenade' ? GRENADE.range + 1 : RIFLE.range;
+  const range = ctl.weapon === 'grenade' ? GRENADE.range + 1 : ctl.weapon === 'rocket' ? ROCKET.range : RIFLE.range;
   const t = world.inSight(p, range);
   if (t) { ctl.aimC = t.x; ctl.aimR = t.y; }
 }
@@ -623,6 +623,7 @@ function onEvent(e: GameEvent) {
   switch (e.type) {
     case 'shot': play('shot'); break;
     case 'throw': play('capture'); break;
+    case 'rocket': play('flame'); break;
     case 'ammo': if (e.side === 0) { play('buy'); say('📦 Патроны пополнены'); } break;
     case 'tentdown': play('boom'); say(`${e.tent.side ? 'Палатка бота' : 'Ваша палатка'} уничтожена`); break;
     case 'flame': play('flame'); break;

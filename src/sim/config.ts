@@ -66,18 +66,20 @@ export const ABILITIES: AbilityDef[] = [
   { id: 'tank', name: 'Танк', icon: '🛡️', cost: 280, cooldown: 25, radio: true, desc: '30 с едет на врагов и бьёт из пушки. Его можно уничтожить' },
 ];
 
-export type WeaponId = 'rifle' | 'gun' | 'flame' | 'grenade';
+export type WeaponId = 'rifle' | 'gun' | 'flame' | 'grenade' | 'rocket';
 /** ammo: патроны, для огнемёта — секунды огня */
 export const WEAPONS: Record<WeaponId, { name: string; icon: string; cost: number; ammo: number; desc: string }> = {
   rifle: { name: 'Ружьё', icon: '🏹', cost: 40, ammo: 12, desc: 'Бьёт далеко и точно' },
   gun: { name: 'Автомат', icon: '🔫', cost: 130, ammo: 90, desc: 'Очереди на средней дистанции' },
   flame: { name: 'Огнемёт', icon: '🔥', cost: 110, ammo: 8, desc: 'Жжёт всё вблизи' },
   grenade: { name: 'Граната', icon: '🧆', cost: 50, ammo: 1, desc: 'Один бросок, взрыв через 2 с' },
+  rocket: { name: 'Ракетница', icon: '🚀', cost: 160, ammo: 4, desc: 'Ракета взрывается при ударе и задевает соседей' },
 };
 export const ability = (id: AbilityId) => ABILITIES.find((a) => a.id === id)!;
 
 export const RIFLE = { rate: 0.9, speed: 45, range: 18, damage: 34 };
 export const GRENADE = { range: 9, flight: 0.7, fuse: 2, radius: 2.5, damage: 150 };
+export const ROCKET = { rate: 1.5, speed: 17, range: 14, radius: 1.8, damage: 130 };
 export const SOLDIER = { range: 9, rate: 3, speed: 36, damage: 20 };
 export const TENT = { hp: 300, life: 48, every: 8, maxSoldiers: 6, meleeRange: 1.6, meleeDps: 20, bounty: 60 };
 /** ящики с патронами: сколько лежит на поле (на полк) и как часто появляются */

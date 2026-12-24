@@ -112,6 +112,7 @@ body:not(.touch) #touch, body.menu #touch { display: none; }
   #orders { order: 3; margin-top: auto; gap: 4px; background: #1a202ce6; padding: 5px 5px calc(5px + env(safe-area-inset-bottom)); max-height: 55%; overflow-y: auto; }
   #abilities { grid-template-columns: repeat(6, 1fr); }
   .panel .grid { grid-template-columns: repeat(4, 1fr); }
+  #weapon-items { grid-template-columns: repeat(5, 1fr) !important; }
   .ability { display: flex; flex-direction: column; justify-content: center; gap: 1px; min-height: 52px; padding: 4px 1px; text-align: center; font-size: 10px; min-width: 0; }
   .ability > span { font-size: 20px; line-height: 1.1; }
   .ability b { font-weight: 500; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -128,6 +129,7 @@ body:not(.touch) #touch, body.menu #touch { display: none; }
   .panel { padding: 2px 4px; }
   .panel-head { font-size: 10px; margin: 0; }
   #abilities, .panel .grid { grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: 50px; }
+  #weapon-items { grid-template-columns: none !important; }
   .ability { min-height: 40px; }
   .ability b { display: none; }
   .ability > span { font-size: 16px; }
