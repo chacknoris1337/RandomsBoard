@@ -1,7 +1,7 @@
 /** Вся игра в реальном времени без графики: update(dt) двигает мир и складывает события. */
 import {
   ability, AbilityId, BOMB, CARPET, CRATES, GRENADE, RIFLE, SOLDIER, TENT, WeaponId, WEAPONS, FIGHTER, FLAME, GUN, KING_HIT, MANUAL_COOLDOWN,
-  KING_ARMOR, KING_SHIELD, MINE, MOVE_TIME, DRONE, ROCKS, RESPAWN, REVIVE_SHIELD, TANK, PIECES, DOMINATION, MODES, ModeId, PAWN_ROW, SAPPER, setBoard, START_COL, PieceType, POINTS, Side, SIZE,
+  KING_SHIELD, MINE, MOVE_TIME, DRONE, ROCKS, RESPAWN, REVIVE_SHIELD, TANK, PIECES, DOMINATION, MODES, ModeId, PAWN_ROW, SAPPER, setBoard, START_COL, PieceType, POINTS, Side, SIZE,
 } from './config';
 import { attacked, forward, Grid, idx, inside, isRock, Move, movesOf, Unit } from './moves';
 import { distField, pawnField } from './path';
@@ -340,7 +340,7 @@ export class World {
       this.award(p.side, victim.type === 'k' ? POINTS.kingHit : PIECES[victim.type].value);
       this.emit({ type: 'capture', side: p.side, c, r });
       if (victim.type === 'k') {
-        this.damage(victim, KING_HIT, undefined, false);
+        this.damage(victim, KING_HIT);
         if (victim.alive) {
           victim.shield = KING_SHIELD;
           // король уцелел: нападающий остаётся на месте
@@ -419,9 +419,8 @@ export class World {
   }
 
   /** by — кому начислить очки за убийство оружием */
-  damage(p: Piece, amount: number, by?: Side, weapon = true) {
+  damage(p: Piece, amount: number, by?: Side) {
     if (!p.alive) return;
-    if (weapon && p.type === 'k') amount *= KING_ARMOR;
     p.hp -= amount;
     this.emit({ type: 'hit', piece: p, amount });
     if (p.hp > 0) return;

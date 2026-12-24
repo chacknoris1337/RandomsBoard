@@ -20,7 +20,7 @@ export const MODES: Record<ModeId, {
   classic: { name: 'Классика', size: 32, pawnRow: 1, regiments: 1, rocks: 8, points: 1, cooldown: 1, timeLimit: 600, kingHp: 1 },
   sapper: { name: 'Сапёр', size: 32, pawnRow: 1, regiments: 1, rocks: 0, points: 1, cooldown: 1, timeLimit: 600, kingHp: 1 },
   domination: { name: 'Захват точек', size: 32, pawnRow: 1, regiments: 1, rocks: 6, points: 1, cooldown: 1, timeLimit: 600, kingHp: 1 },
-  total: { name: 'Тотальная война', size: 64, pawnRow: 9, regiments: 3, rocks: 28, points: 4, cooldown: 0.1, timeLimit: 900, kingHp: 2 },
+  total: { name: 'Тотальная война', size: 64, pawnRow: 9, regiments: 3, rocks: 28, points: 4, cooldown: 0.1, timeLimit: 900, kingHp: 5 },
 };
 
 /** захват точек: очки для победы, секунд на захват одной фигурой */
@@ -39,16 +39,14 @@ export const PIECES: Record<PieceType, { name: string; hp: number; value: number
   b: { name: 'Слон', hp: 90, value: 30, cooldown: 2.7 },
   r: { name: 'Ладья', hp: 130, value: 50, cooldown: 3 },
   q: { name: 'Ферзь', hp: 160, value: 90, cooldown: 3.8 },
-  k: { name: 'Король', hp: 4200, value: 200, cooldown: 2.6 },
+  k: { name: 'Король', hp: 2400, value: 200, cooldown: 2.6 },
   s: { name: 'Солдат', hp: 60, value: 15, cooldown: 2.2 },
 };
 
 /** обычный шахматный удар не убивает короля сразу, а отнимает столько HP */
-export const KING_HIT = 350;
+export const KING_HIT = 160;
 /** после шахматного удара король на время неуязвим для фигур */
 export const KING_SHIELD = 1.2;
-/** оружие и взрывы наносят королю только часть урона */
-export const KING_ARMOR = 0.6;
 
 export const POINTS = { rate: 0.7, start: 40, max: 1000, move: 1, check: 15, kingHit: 50 };
 
