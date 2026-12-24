@@ -1,4 +1,4 @@
-/** Небо вокруг поля: ночной купол со звёздами и названием игры. */
+/** Небо вокруг поля: ночной купол со звёздами и название игры за доской. */
 import * as THREE from 'three';
 
 export function skyTexture(): THREE.CanvasTexture {
@@ -19,34 +19,45 @@ export function skyTexture(): THREE.CanvasTexture {
     c.fillRect(Math.random() * W, Math.random() * H, s, s);
   }
 
-  c.textAlign = 'center';
-  c.textBaseline = 'middle';
-  c.font = '900 40px system-ui, sans-serif';
-  // название идёт кольцами: камера смотрит на поле сверху, поэтому большинство колец ниже горизонта
-  const rings = [[14, 7, 0.6], [0, 7, 0.55], [-13, 7, 0.55], [-23, 6, 0.55], [-34, 5, 0.75], [-47, 4, 0.5], [-62, 3, 0.45]] as const;
-  rings.forEach(([elevation, repeats, alpha], row) => {
-    const y = H / 2 - (elevation / 180) * H;
-    // на развёртке текст растягиваем, чтобы на куполе он не сплющивался
-    const stretch = 1 / Math.cos((elevation * Math.PI) / 180);
-    for (let i = 0; i < repeats; i++) {
-      // W/4 — направление, куда камера смотрит в начале партии
-      const x = (W / 4 + ((i + (row % 2 ? 0.5 : 0)) * W) / repeats) % W;
-      for (const shift of [-W, 0, W]) {
-        c.save();
-        c.translate(x + shift, y);
-        c.scale(stretch, 1);
-        c.globalAlpha = alpha;
-        c.shadowColor = '#ffb020';
-        c.shadowBlur = 16;
-        c.fillStyle = '#ffd24a';
-        c.fillText('♞ ШАХМАТНЫЙ ФРОНТ', 0, 0);
-        c.restore();
-      }
-    }
-  });
-
   const map = new THREE.CanvasTexture(el);
   map.mapping = THREE.EquirectangularReflectionMapping;
   map.colorSpace = THREE.SRGBColorSpace;
   return map;
+}
+
+/** насколько далеко от камеры висит название — дальше любой точки поля */
+const DEPTH = 350;
+
+/**
+ * Одна надпись по центру экрана, позади всего. Она ребёнок камеры, поэтому не уезжает
+ * при повороте, а доска закрывает её по глубине: отведёте камеру — станет видно.
+ */
+export function titleBackdrop(): { mesh: THREE.Mesh; fit: (camera: THREE.PerspectiveCamera) => void } {
+  const el = document.createElement('canvas');
+  el.width = 1536;
+  el.height = 640;
+  const c = el.getContext('2d')!;
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  c.fillStyle = '#ffd24a';
+  c.shadowColor = '#ffb020';
+  c.shadowBlur = 40;
+  c.font = '900 220px system-ui, sans-serif';
+  c.fillText('ШАХМАТНЫЙ', 768, 210, 1450);
+  c.fillText('♞ ФРОНТ ♞', 768, 440, 1450);
+  const map = new THREE.CanvasTexture(el);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, el.height / el.width), new THREE.MeshBasicMaterial({ map, transparent: true, opacity: 0.8, depthWrite: false }));
+  mesh.position.z = -DEPTH;
+  mesh.renderOrder = -1;
+  mesh.frustumCulled = false;
+  return {
+    mesh,
+    fit: (camera) => {
+      const height = 2 * DEPTH * Math.tan((camera.fov * Math.PI) / 360);
+      // по ширине — большую часть экрана, на низком экране не выше его половины
+      mesh.scale.setScalar(Math.min(height * camera.aspect * 0.8, height * 1.2));
+    },
+  };
 }

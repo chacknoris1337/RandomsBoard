@@ -1,7 +1,7 @@
 /** Рисует World: каждый кадр синхронизирует сцену с симуляцией и проигрывает эффекты событий. */
 import * as THREE from 'three';
 import { Cinema } from './cinema';
-import { skyTexture } from './sky';
+import { skyTexture, titleBackdrop } from './sky';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { BOMB, CARPET, DRONE, FIGHTER, FLAME, GRENADE, PAWN_ROW, Side, SIZE, TANK, TENT } from '../sim/config';
 import type { Move } from '../sim/moves';
@@ -44,6 +44,7 @@ export class View {
   demo = false;
   private cinema = new Cinema();
   private cinemaTime = 0;
+  private title = titleBackdrop();
   private fx: Particles;
   private pieces = new Map<number, PieceView>();
   private dying: { group: THREE.Group; t: number }[] = [];
@@ -139,6 +140,8 @@ export class View {
     this.renderer.shadowMap.enabled = true;
     host.appendChild(this.renderer.domElement);
     this.scene.background = skyTexture();
+    this.camera.add(this.title.mesh);
+    this.scene.add(this.camera);
     this.scene.add(new THREE.HemisphereLight('#dfeaff', '#2a2620', 1.5));
     const sun = new THREE.DirectionalLight('#fff1d8', 1.9);
     sun.position.set(-14, 30, 16);
@@ -1020,6 +1023,7 @@ export class View {
     const s = v(rnd(this.shake), rnd(this.shake), rnd(this.shake));
     this.camera.position.add(s);
     this.liftView();
+    this.title.fit(this.camera);
     this.renderer.render(this.scene, this.camera);
     this.camera.position.sub(s);
   }
