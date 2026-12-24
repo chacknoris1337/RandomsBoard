@@ -39,7 +39,7 @@ export const PIECES: Record<PieceType, { name: string; hp: number; value: number
   b: { name: 'Слон', hp: 90, value: 30, cooldown: 2.7 },
   r: { name: 'Ладья', hp: 130, value: 50, cooldown: 3 },
   q: { name: 'Ферзь', hp: 160, value: 90, cooldown: 3.8 },
-  k: { name: 'Король', hp: 2400, value: 200, cooldown: 2.6 },
+  k: { name: 'Король', hp: 3200, value: 200, cooldown: 2.6 },
   s: { name: 'Солдат', hp: 60, value: 15, cooldown: 2.2 },
 };
 
@@ -47,6 +47,8 @@ export const PIECES: Record<PieceType, { name: string; hp: number; value: number
 export const KING_HIT = 160;
 /** после шахматного удара король на время неуязвим для фигур */
 export const KING_SHIELD = 1.2;
+/** пока фигура держит короля под шахом, она раз в every секунд бьётся об него */
+export const RAM = { every: 1.1, damage: 30 };
 
 export const POINTS = { rate: 0.7, start: 40, max: 1000, move: 1, check: 15, kingHit: 50 };
 

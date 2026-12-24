@@ -30,7 +30,7 @@ export interface Overlay {
   aim?: { x0: number; y0: number; x: number; y: number };
 }
 
-interface PieceView { rest: THREE.Mesh; group: THREE.Group; model: THREE.Group; type: string; bar: THREE.Sprite; fill: THREE.Sprite; hp: number; flash: number; shield?: THREE.Mesh }
+interface PieceView { rest: THREE.Mesh; group: THREE.Group; model: THREE.Group; type: string; bar: THREE.Sprite; fill: THREE.Sprite; hp: number; flash: number; ram: null | { x: number; z: number; t: number }; shield?: THREE.Mesh }
 
 const flat = (color: string, opacity: number) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false });
 
@@ -416,7 +416,7 @@ export class View {
     rest.visible = false;
     group.add(model, bar, fill, rest);
     this.scene.add(group);
-    return { rest, group, model, type: p.type, bar, fill, hp: p.hp, flash: 0 };
+    return { rest, group, model, type: p.type, bar, fill, hp: p.hp, flash: 0, ram: null as null | { x: number; z: number; t: number } };
   }
 
   private syncPieces(world: World, dt: number) {
@@ -434,6 +434,17 @@ export class View {
       // конь прыгает, остальные скользят
       const hop = p.t < 1 ? Math.sin(p.t * Math.PI) * (p.type === 'n' ? 1.4 : 0.25) : 0;
       pv.group.position.set(wx(q.x), hop, wz(q.y));
+      if (pv.ram) {
+        // рывок к королю и отскок назад
+        pv.ram.t += dt / 0.36;
+        if (pv.ram.t >= 1) pv.ram = null;
+        else {
+          const k = Math.sin(pv.ram.t * Math.PI);
+          pv.group.position.x += pv.ram.x * k;
+          pv.group.position.z += pv.ram.z * k;
+          pv.group.position.y += k * (p.type === 'n' ? 1.4 : 0.35);
+        }
+      }
       // дуга перезарядки после хода: заполняется, пока фигура отдыхает
       pv.rest.visible = p.rest > 0 && p.wait > 0;
       if (pv.rest.visible) pv.rest.geometry = this.arcs[Math.max(0, Math.min(11, Math.floor((1 - p.wait / p.rest) * 12)))];
@@ -807,6 +818,15 @@ export class View {
       case 'hit': {
         const pv = this.pieces.get(e.piece.id);
         if (pv) pv.flash = 0.12;
+        break;
+      }
+      case 'ram': {
+        const pv = this.pieces.get(e.piece.id), a = world.pos(e.piece), b = world.pos(e.king);
+        const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1;
+        // не доезжаем до середины короля — стукаемся о бок
+        const reach = Math.max(0.3, d - 0.55) / d;
+        if (pv) pv.ram = { x: dx * reach, z: -dy * reach, t: 0 };
+        this.burst(wx(b.x - (dx / d) * 0.35), 0.8, wz(b.y - (dy / d) * 0.35), 10, '#ffd060', 3.5);
         break;
       }
       case 'death': {

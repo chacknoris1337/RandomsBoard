@@ -21,7 +21,7 @@ tool = lambda name: os.path.join(TOOLS, name)
 run = lambda *args, **kw: subprocess.run(args, check=True, **kw)
 
 MANIFEST = '''<?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.chacknoris.chessfront" android:versionCode="8" android:versionName="1.7">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.chacknoris.chessfront" android:versionCode="9" android:versionName="1.8">
   <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
   <application android:label="@string/app_name" android:icon="@mipmap/icon" android:hardwareAccelerated="true">
     <activity android:name=".MainActivity" android:exported="true" android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"

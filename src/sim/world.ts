@@ -1,7 +1,7 @@
 /** Вся игра в реальном времени без графики: update(dt) двигает мир и складывает события. */
 import {
   ability, AbilityId, BOMB, CARPET, CRATES, GRENADE, RIFLE, ROCKET, SOLDIER, TENT, WeaponId, WEAPONS, FIGHTER, FLAME, GUN, KING_HIT, MANUAL_COOLDOWN,
-  KING_SHIELD, MINE, MOVE_TIME, DRONE, ROCKS, RESPAWN, REVIVE_SHIELD, TANK, PIECES, RUN, DOMINATION, MODES, ModeId, PAWN_ROW, SAPPER, setBoard, START_COL, PieceType, POINTS, Side, SIZE,
+  KING_SHIELD, MINE, MOVE_TIME, DRONE, ROCKS, RESPAWN, REVIVE_SHIELD, TANK, PIECES, RAM, RUN, DOMINATION, MODES, ModeId, PAWN_ROW, SAPPER, setBoard, START_COL, PieceType, POINTS, Side, SIZE,
 } from './config';
 import { MapId, mapAllowed, MAPS } from './maps';
 import { attacked, forward, Grid, idx, inside, isRock, Move, movesOf, Unit } from './moves';
@@ -20,6 +20,8 @@ export interface Piece extends Unit {
   fromC: number;
   /** время на текущий ход, если фигура бежит по клеткам (иначе MOVE_TIME) */
   glide?: number;
+  /** сколько ещё ждать до следующего удара о короля при шахе */
+  ramWait?: number;
   fromR: number;
   /** прогресс анимации хода 0..1 */
   t: number;
@@ -57,6 +59,7 @@ export type GameEvent =
   | { type: 'death'; piece: Piece }
   | { type: 'hit'; piece: Piece; amount: number }
   | { type: 'check'; by: Side }
+  | { type: 'ram'; piece: Piece; king: Piece }
   | { type: 'explosion'; x: number; y: number; radius: number }
   | { type: 'shot'; side: Side; x: number; y: number; dir: number }
   | { type: 'throw'; side: Side }
@@ -445,6 +448,24 @@ export class World {
   }
 
   isInCheck(side: Side) { return this.inCheck[side]; }
+
+  /** все, кто даёт шах, бьются о короля — одинаково за обе стороны */
+  private updateRams(dt: number) {
+    for (const p of this.pieces) if (p.ramWait) p.ramWait = Math.max(0, p.ramWait - dt);
+    for (const side of [0, 1] as Side[]) {
+      const king = this.king(side), foe: Side = side === 0 ? 1 : 0;
+      // щит после удара или возрождения защищает и от этого
+      if (!king || king.shield > 0 || king.t < 1 || !attacked(this.grid, king.c, king.r, foe)) continue;
+      for (const p of this.pieces) {
+        if (this.over || !king.alive) return;
+        if (!p.alive || p.side !== foe || p.ramWait || p.t < 1) continue;
+        if (!movesOf(this.grid, p).some((m) => m.c === king.c && m.r === king.r)) continue;
+        p.ramWait = RAM.every;
+        this.emit({ type: 'ram', piece: p, king });
+        this.damage(king, RAM.damage, p.side);
+      }
+    }
+  }
 
   // ───────────── урон ─────────────
 
@@ -905,6 +926,7 @@ export class World {
     this.updateControl(dt);
     this.updatePieces(dt);
     this.updateTriggered(dt);
+    this.updateRams(dt);
     this.updatePlanes(dt);
     this.updateBombs(dt);
     this.updateBullets(dt);

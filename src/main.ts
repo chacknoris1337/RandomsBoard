@@ -677,6 +677,7 @@ function onEvent(e: GameEvent) {
   switch (e.type) {
     case 'shot': play('shot'); break;
     case 'throw': play('capture'); break;
+    case 'ram': play('capture'); break;
     case 'rocket': play('flame'); break;
     case 'ammo': if (e.side === 0) { play('buy'); say('📦 Патроны пополнены'); } break;
     case 'tentdown': play('boom'); say(`${e.tent.side ? 'Палатка бота' : 'Ваша палатка'} уничтожена`); break;

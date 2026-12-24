@@ -3,7 +3,7 @@ import { MapId, mapAllowed, MAPS } from '../src/sim/maps';
 import assert from 'node:assert/strict';
 import { World } from '../src/sim/world';
 import { Bot, Difficulty } from '../src/sim/bot';
-import { ability, DOMINATION, KING_HIT, POINTS, WEAPONS, PIECES, SIZE } from '../src/sim/config';
+import { ability, DOMINATION, KING_HIT, POINTS, RAM, WEAPONS, PIECES, SIZE } from '../src/sim/config';
 import { idx, movesOf } from '../src/sim/moves';
 import { distField } from '../src/sim/path';
 
@@ -308,6 +308,15 @@ for (const id of ['fighter', 'bomb', 'carpet'] as const) { // авиация
   }
   assert.equal(rook.r, 12, 'за полторы секунды — семь клеток');
   assert.ok(rook.wait > 0.4, 'после взятия передышка');
+}
+{ // давший шах бьётся о короля — за обе стороны
+  for (const side of [0, 1] as const) {
+    const w = empty(); const [mine, theirs] = kings(w);
+    const king = side === 0 ? mine : theirs, c = side === 0 ? 0 : 31, dir = side === 0 ? 1 : -1;
+    put(w, 'r', side === 0 ? 1 : 0, c, king.r + 5 * dir);
+    run(w, 3);
+    assert.equal(king.hp, king.maxHp - 3 * RAM.damage, 'три удара за три секунды');
+  }
 }
 { // палатка выпускает солдат, солдат ходит во все стороны и стреляет
   const w = empty(); kings(w);
