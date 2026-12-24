@@ -47,6 +47,7 @@ const kings = (w: World) => [put(w, 'k', 0, 0, 0), put(w, 'k', 1, 31, 31)];
 }
 { // самоуправление
   const w = empty(); const [k] = kings(w);
+  w.points[0] = 0;
   assert.ok(!w.takeControl(0, k.id), 'не хватает очков');
   w.points[0] = 1000;
   assert.ok(!w.arm(0, 'rifle'), 'без управления оружия нет');
@@ -126,6 +127,7 @@ for (const id of ['fighter', 'bomb', 'carpet'] as const) { // авиация
   assert.equal(w.tanks.length, 1, 'танк остаётся на поле');
   w.cooldowns = [{}, {}];
   w.tanks = [];
+  w.points[0] = 1000;
   w.callTank(0);
   w.points[1] = 0;
   const t = w.tanks[0], before = w.points[1];

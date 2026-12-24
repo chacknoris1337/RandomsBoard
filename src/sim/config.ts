@@ -57,16 +57,16 @@ export type AbilityId = 'control' | 'mine' | 'reserve' | 'drone' | 'tent' | 'aa'
 export interface AbilityDef { id: AbilityId; name: string; icon: string; cost: number; cooldown: number; desc: string; radio?: boolean }
 
 export const ABILITIES: AbilityDef[] = [
-  { id: 'control', name: 'Самоуправление', icon: '🎮', cost: 50, cooldown: 0, desc: 'Берёте под управление фигуру, танк или истребитель. Фигуре можно выдать оружие' },
-  { id: 'mine', name: 'Мина', icon: '💣', cost: 60, cooldown: 3, desc: 'На своей половине. Взрывает и своих' },
-  { id: 'reserve', name: 'Резерв', icon: '🚑', cost: 120, cooldown: 12, desc: 'Возвращает в строй самую ценную из павших фигур' },
-  { id: 'drone', name: 'Дрон', icon: '🛸', cost: 150, cooldown: 12, desc: 'Летит над камнями по вашей команде и взрывается среди врагов' },
-  { id: 'tent', name: 'Палатка', icon: '⛺', cost: 220, cooldown: 25, desc: 'Военная палатка на своей половине: из неё выходят солдаты с ружьями. Стоит, пока не разрушат' },
-  { id: 'aa', name: 'ПВО', icon: '📡', cost: 240, cooldown: 10, desc: 'Зенитка на своей половине: ракетами сбивает истребители и бомбардировщики вокруг' },
-  { id: 'fighter', name: 'Истребитель', icon: '✈️', cost: 300, cooldown: 25, radio: true, desc: 'Пикирует на врагов и бьёт из двух пулемётов. Летает, пока не собьют' },
-  { id: 'bomb', name: 'Бомба', icon: '☄️', cost: 240, cooldown: 15, radio: true, desc: 'Бомбардировщик сбрасывает одну большую бомбу' },
-  { id: 'carpet', name: 'Ковровая', icon: '🧨', cost: 360, cooldown: 25, radio: true, desc: 'Полоса мелких бомб через выбранную точку' },
-  { id: 'tank', name: 'Танк', icon: '🛡️', cost: 280, cooldown: 12, radio: true, desc: 'Мощный танк с отдельной башней. Воюет, пока не уничтожат' },
+  { id: 'control', name: 'Самоуправление', icon: '🎮', cost: 30, cooldown: 0, desc: 'Берёте под управление фигуру, танк или истребитель. Фигуре можно выдать оружие' },
+  { id: 'mine', name: 'Мина', icon: '💣', cost: 80, cooldown: 3, desc: 'На своей половине. Взрывает и своих' },
+  { id: 'reserve', name: 'Резерв', icon: '🚑', cost: 80, cooldown: 12, desc: 'Возвращает в строй самую ценную из павших фигур' },
+  { id: 'drone', name: 'Дрон', icon: '🛸', cost: 110, cooldown: 12, desc: 'Летит над камнями по вашей команде и взрывается среди врагов' },
+  { id: 'tent', name: 'Палатка', icon: '⛺', cost: 320, cooldown: 25, desc: 'Военная палатка на своей половине: из неё выходят солдаты с ружьями. Стоит, пока не разрушат' },
+  { id: 'aa', name: 'ПВО', icon: '📡', cost: 200, cooldown: 10, desc: 'Зенитка на своей половине: ракетами сбивает истребители и бомбардировщики вокруг' },
+  { id: 'fighter', name: 'Истребитель', icon: '✈️', cost: 500, cooldown: 25, radio: true, desc: 'Пикирует на врагов и бьёт из двух пулемётов. Летает, пока не собьют' },
+  { id: 'bomb', name: 'Бомба', icon: '☄️', cost: 180, cooldown: 15, radio: true, desc: 'Бомбардировщик сбрасывает одну большую бомбу' },
+  { id: 'carpet', name: 'Ковровая', icon: '🧨', cost: 280, cooldown: 25, radio: true, desc: 'Полоса мелких бомб через выбранную точку' },
+  { id: 'tank', name: 'Танк', icon: '🛡️', cost: 550, cooldown: 12, radio: true, desc: 'Мощный танк с отдельной башней. Воюет, пока не уничтожат' },
 ];
 
 export type WeaponId = 'rifle' | 'gun' | 'flame' | 'grenade' | 'rocket';
