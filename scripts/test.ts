@@ -558,6 +558,20 @@ for (const mode of ['classic', 'sapper', 'domination'] as const) {
   const none = new World(() => 0.99);
   assert.ok(none.pieces.every((p) => !p.arm), 'без удачи по шансу оружия нет');
 }
+{ // оружие союзнику: любой своей фигуре, кроме короля и солдат; управляемой — сразу
+  const w = empty(true); kings(w);
+  const pawn = put(w, 'p', 0, 10, 10), soldier = put(w, 's', 0, 12, 10), me = put(w, 'n', 0, 14, 10);
+  w.points[0] = 200;
+  assert.ok(!w.armPiece(0, soldier.id, 'rifle'), 'солдатам не выдают');
+  assert.ok(w.armPiece(0, pawn.id, 'grenade'), 'пешке выдают гранату');
+  assert.equal(pawn.arm?.weapon, 'grenade');
+  assert.equal(w.points[0], 200 - WEAPONS.grenade.cost, 'оружие оплачено');
+  assert.ok(!w.armPiece(0, 999999, 'rifle'), 'несуществующей фигуре нельзя');
+  w.points[0] = 1000;
+  assert.ok(w.takeControl(0, me.id));
+  assert.ok(w.armPiece(0, me.id, 'rifle'), 'управляемой выдают сразу');
+  assert.equal(w.control[0]!.weapon, 'rifle');
+}
 const used = new Set<string>();
 const durations: number[] = [];
 { // крайние уровни: «невозможный» обыгрывает «невинного»

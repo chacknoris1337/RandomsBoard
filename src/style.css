@@ -263,3 +263,48 @@ button:active:not(:disabled) { transform: scale(.95); }
 .home-inner h1 em { display: block; margin-top: 4px; font-size: 13px; font-style: normal; font-weight: 500; color: #9aa5b8; letter-spacing: .2em; }
 #curtain b { font-size: 24px; text-transform: uppercase; letter-spacing: .12em; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* настройки: вкладки слева, окошко предпросмотра справа */
+#settings .card:has(.settings-body) { max-width: 760px; }
+.settings-body { display: flex; gap: 14px; align-items: flex-start; }
+.settings-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.preview-col { display: none; flex: none; width: 280px; flex-direction: column; gap: 6px; }
+.settings-body[data-tab="graphics"] .preview-col { display: flex; }
+#preview { width: 100%; aspect-ratio: 1; border-radius: 12px; background: #0b0e14; border: 1px solid #ffffff22; }
+#preview-col small { color: #9aa3b5; font-size: 12px; line-height: 1.35; }
+.seg.wrap { flex-wrap: wrap; }
+.seg.wrap button { flex: 1 1 30%; }
+@media (max-width: 760px) {
+  .settings-body { flex-direction: column; }
+  .settings-body[data-tab="graphics"] .preview-col { order: -1; width: 100%; flex-direction: row; align-items: center; }
+  #preview { width: 150px; flex: none; }
+}
+
+/* приказы и оружие прячутся за вкладками, чтобы не занимать экран */
+.order-tabs { display: flex; gap: 4px; }
+.tab-btn { flex: 1; min-width: 0; min-height: 34px; display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 13px; }
+.tab-btn small { font-size: 11px; opacity: .6; }
+.tab-btn.active { background: #5c4c17; border-color: #ffe23d; }
+.ally-toggle { margin-top: 4px; min-height: 30px; font-size: 12px; }
+.ally-toggle.active { background: #1d4a7a; border-color: #3fa9ff; }
+
+/* обучение: поверх меню, по центру */
+#tutorial { position: fixed; inset: 0; z-index: 12; display: flex; align-items: center; justify-content: center; padding: 16px; background: #0b0e14c8; visibility: hidden; opacity: 0; transition: opacity .25s, visibility .25s; }
+#tutorial.open { visibility: visible; opacity: 1; }
+.tut-card { width: 100%; max-width: 620px; max-height: 100%; gap: 10px; padding: 24px; }
+.tut-card small { color: #ffd24a; font-size: 12px; letter-spacing: .04em; }
+.tut-card h2 { font-size: 24px; }
+.tut-body p { margin: 0 0 10px; line-height: 1.5; font-size: 15px; color: #e8ecf5; }
+.tut-body b { color: #ffe23d; }
+.tut-dots { display: flex; gap: 6px; flex-wrap: wrap; }
+.tut-dots i { width: 8px; height: 8px; border-radius: 50%; background: #ffffff2a; }
+.tut-dots i.done { background: #ffd24a80; }
+.tut-dots i.on { background: #ffe23d; box-shadow: 0 0 6px #ffe23d; }
+.tut-actions { display: flex; gap: 8px; }
+.tut-actions button { flex: 1; min-height: 42px; }
+.tut-actions #tut-prev:disabled { opacity: .4; }
+@media (max-width: 760px) {
+  .tut-card { padding: 14px; gap: 6px; }
+  .tut-card h2 { font-size: 18px; }
+  .tut-body p { font-size: 13px; margin-bottom: 6px; }
+}

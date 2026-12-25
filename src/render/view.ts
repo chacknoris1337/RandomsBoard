@@ -6,7 +6,8 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { AA, BOMB, CARPET, DRONE, FIGHTER, FLAME, GRENADE, PAWN_ROW, Side, SIZE, TANK, TENT } from '../sim/config';
 import type { Move } from '../sim/moves';
 import { GameEvent, Piece, World } from '../sim/world';
-import { aaModel, bombModel, crateModel, droneModel, grenadeModel, rockModel, tentModel, mineModel, pieceModel, planeModel, rocketModel, SIDE_COLOR, tankModel, weaponModel } from './models';
+import { aaModel, bombModel, crateModel, droneModel, grenadeModel, rockModel, tentModel, mineModel, pieceModel, planeModel, rocketModel, setSkin, skinOf, SIDE_COLOR, tankModel, weaponModel } from './models';
+import { BOARDS, boardCanvas, BoardStyle, makeSkin, SKY } from './style';
 import { Particles } from './particles';
 import type { Graphics } from '../ui/settings';
 
@@ -25,6 +26,8 @@ export interface Overlay {
   cursor?: { c: number; r: number; kind: 'cell' | 'aa' | 'bomb' | 'carpet' | 'grenade'; ok: boolean };
   /** фигуры, на которые можно сесть: свои отмечаем жёлтым, вражеские — красным */
   picks?: { side: number; c: number; r: number }[];
+  /** вид сверху на всё поле, камеру не крутим */
+  overview?: boolean;
   /** где отметить управляемую технику */
   ride?: { x: number; y: number };
   /** линия прицела от управляемой фигуры (сенсорный экран) */
@@ -86,14 +89,63 @@ export class View {
     this.fx.limit = { low: 350, mid: 1100, high: 2600 }[g.effects];
     this.debrisScale = this.fx.density;
     for (const l of this.lights) l.visible = g.effects !== 'low';
+    this.applyLook(g);
+  }
+
+  /** стиль фигур, время суток, туман и блеск — меняем и уже стоящие фигуры */
+  private applyLook(g: Graphics) {
+    for (const side of [0, 1] as Side[]) {
+      const old = skinOf(side), next = makeSkin(g.piecesStyle, side, g.gloss);
+      setSkin(side, next);
+      this.scene.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.material === old) m.material = next;
+      });
+      old.dispose();
+    }
+    const sky = SKY[g.time];
+    this.scene.background = new THREE.Color(sky.sky);
+    this.scene.fog = g.fog === 'on' ? new THREE.Fog(sky.sky, SIZE > 32 ? 120 : 70, SIZE > 32 ? 320 : 160) : null;
+    this.hemi.color.set(sky.hemi[0]);
+    this.hemi.groundColor.set(sky.hemi[1]);
+    this.hemi.intensity = sky.hemi[2];
+    this.sun.color.set(sky.sun[0]);
+    this.sun.intensity = sky.sun[1];
+  }
+
+  /** камера над всем полем: при выборе места бомбардировки её не крутят */
+  setOverview(on: boolean, dt: number) {
+    if (on && !this.overview) {
+      this.overview = { position: this.camera.position.clone(), target: this.controls.target.clone() };
+      this.controls.enabled = false;
+      this.followed = null;
+    }
+    if (!on && this.overview) {
+      this.camera.position.copy(this.overview.position);
+      this.controls.target.copy(this.overview.target);
+      this.overview = null;
+      this.controls.enabled = !this.demo;
+      this.controls.update();
+    }
+    if (!this.overview) return;
+    // поле целиком: по высоте или по ширине экрана, сверху и немного с наклоном
+    const half = SIZE / 2 + 2;
+    const fov = THREE.MathUtils.degToRad(this.camera.fov);
+    const need = half / Math.min(1, this.camera.aspect);
+    const dist = need / Math.tan(fov / 2);
+    const k = 1 - Math.exp(-dt * 8);
+    this.controls.target.lerp(v(0, 0, 0), k);
+    this.camera.position.lerp(v(0, dist * 0.9, dist * 0.55), k);
+    this.controls.update();
   }
 
   /** серое поле — в сапёре и захвате точек, если в настройках не выбрано другое */
   private syncBoard(world: World) {
     const style = this.graphics?.board ?? 'auto';
-    const gray = style === 'gray' || (style === 'auto' && (!!world.minefield || world.zones.length > 0));
-    if (gray !== this.boardGray) {
-      this.boardGray = gray;
+    // по режиму: серое поле — в сапёре и захвате точек
+    const key = style === 'auto' ? (world.minefield || world.zones.length > 0 ? 'gray' : 'wood') : style;
+    if (key !== this.boardKey) {
+      this.boardKey = key;
       this.buildBoard();
     }
   }
@@ -113,7 +165,10 @@ export class View {
   private grenades = new Map<number, THREE.Group>();
   private board = new THREE.Group();
   private boardSize = 0;
-  private boardGray = false;
+  private boardKey: Exclude<BoardStyle, 'auto'> = 'wood';
+  private hemi!: THREE.HemisphereLight;
+  /** вид сверху на всё поле: пока выбираете место бомбардировки */
+  private overview: { position: THREE.Vector3; target: THREE.Vector3 } | null = null;
   private graphics?: Graphics;
   private debrisScale = 1;
   private sun!: THREE.DirectionalLight;
@@ -146,7 +201,8 @@ export class View {
     this.scene.background = new THREE.Color('#121722');
     this.camera.add(this.title.mesh);
     this.scene.add(this.camera);
-    this.scene.add(new THREE.HemisphereLight('#dfeaff', '#2a2620', 1.5));
+    this.hemi = new THREE.HemisphereLight('#dfeaff', '#2a2620', 1.5);
+    this.scene.add(this.hemi);
     const sun = new THREE.DirectionalLight('#fff1d8', 1.9);
     sun.position.set(-14, 30, 16);
     sun.castShadow = true;
@@ -196,39 +252,13 @@ export class View {
     Object.assign(this.sun.shadow.camera, { left: -span, right: span, top: span, bottom: -span, far: span * 4 });
     this.sun.shadow.camera.updateProjectionMatrix();
     this.sun.position.set(-14, 30, 16).multiplyScalar(SIZE / 32);
-    const px = 32;
-    const el = document.createElement('canvas');
-    el.width = el.height = SIZE * px;
-    const c = el.getContext('2d')!;
-    const [light, dark] = this.boardGray ? ['#b4b8bd', '#8b9097'] : ['#d9c8a0', '#87603f'];
-    for (let r = 0; r < SIZE; r++)
-      for (let col = 0; col < SIZE; col++) {
-        const x = col * px, y = r * px;
-        c.fillStyle = (r + col) % 2 ? light : dark;
-        c.fillRect(x, y, px, px);
-        // фаска: каждая клетка читается как отдельная плитка
-        c.fillStyle = '#ffffff24';
-        c.fillRect(x, y, px, 1);
-        c.fillRect(x, y, 1, px);
-        c.fillStyle = '#00000030';
-        c.fillRect(x, y + px - 1, px, 1);
-        c.fillRect(x + px - 1, y, 1, px);
-        // зерно камня или дерева
-        for (let i = 0; i < 9; i++) {
-          c.fillStyle = Math.random() < 0.5 ? '#ffffff12' : '#00000016';
-          if (this.boardGray) c.fillRect(x + Math.random() * (px - 3), y + Math.random() * (px - 3), 1 + Math.random() * 2, 1 + Math.random() * 2);
-          else c.fillRect(x + 1, y + 2 + Math.random() * (px - 5), px - 2, 1);
-        }
-      }
-    // граница половин — мины можно ставить только на своей
-    c.fillStyle = '#ffffff70';
-    c.fillRect(0, (SIZE / 2) * px - 2, SIZE * px, 4);
-    const map = new THREE.CanvasTexture(el);
+    const b = BOARDS[this.boardKey];
+    const map = new THREE.CanvasTexture(boardCanvas(this.boardKey, SIZE));
     map.colorSpace = THREE.SRGBColorSpace;
     map.anisotropy = 8;
-    const top = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map, roughness: 0.85 }));
+    const top = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map, roughness: b.rough }));
     top.receiveShadow = true;
-    const rim = new THREE.Mesh(new THREE.BoxGeometry(SIZE + 1.2, 0.8, SIZE + 1.2), new THREE.MeshStandardMaterial({ color: this.boardGray ? '#3a3e45' : '#3b2a1d', roughness: 0.6 }));
+    const rim = new THREE.Mesh(new THREE.BoxGeometry(SIZE + 1.2, 0.8, SIZE + 1.2), new THREE.MeshStandardMaterial({ color: b.rim, roughness: 0.6 }));
     rim.position.y = -0.42;
     this.board.add(top, rim);
   }
@@ -994,6 +1024,7 @@ export class View {
 
   update(world: World, overlay: Overlay, dt: number) {
     this.time += dt;
+    this.setOverview(!!overlay.overview, dt);
     this.syncRocks(world);
     this.smallBlast = (r) => world.blast(r);
     this.syncBoard(world);
@@ -1027,8 +1058,8 @@ export class View {
     for (const l of this.lights) l.intensity *= Math.exp(-dt * 7);
 
     // камера плавно едет за дроном или управляемой фигурой
-    const drone = this.follow && !this.demo ? world.drone(0) : undefined;
-    const p = drone ?? (this.follow ? world.controlled(0) ?? world.vehicle(0) : undefined);
+    const drone = !this.overview && this.follow && !this.demo ? world.drone(0) : undefined;
+    const p = this.overview ? undefined : drone ?? (this.follow ? world.controlled(0) ?? world.vehicle(0) : undefined);
     if (drone) this.beforeDrone ??= { position: this.camera.position.clone(), target: this.controls.target.clone() };
     else if (this.beforeDrone) {
       this.camera.position.copy(this.beforeDrone.position);
@@ -1112,6 +1143,7 @@ export class View {
   }
 
   pan(dx: number, dz: number) {
+    if (this.overview) return;
     const fwd = this.controls.target.clone().sub(this.camera.position).setY(0).normalize();
     const right = v(-fwd.z, 0, fwd.x);
     const step = right.multiplyScalar(dx).add(fwd.multiplyScalar(dz));
@@ -1119,6 +1151,7 @@ export class View {
     this.controls.target.add(step);
   }
   rotate(a: number) {
+    if (this.overview) return;
     const off = this.camera.position.clone().sub(this.controls.target).applyAxisAngle(v(0, 1, 0), a);
     this.camera.position.copy(this.controls.target).add(off);
   }

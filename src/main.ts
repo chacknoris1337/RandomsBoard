@@ -1,4 +1,6 @@
 import './style.css';
+import { StylePreview } from './render/preview';
+import { openTutorial, tutorialSeen } from './ui/tutorial';
 import { Overlay, TOUCH, View } from './render/view';
 import { MapId, mapAllowed, MAPS } from './sim/maps';
 import { Graphics, loadGraphics, PRESETS, saveGraphics } from './ui/settings';
@@ -20,6 +22,11 @@ let running = false;
 let paused = false;
 /** начало раунда: мир ждёт, пока игрок выберет фигуру */
 let startHold = false;
+/** вкладки приказов и оружия: по умолчанию спрятаны */
+let ordersOpen = false, weaponsOpen = false;
+/** выдать оружие союзнику вместо своей фигуры; и само оружие, которое ждёт фигуру */
+let allyArm = false;
+let armWish: WeaponId | null = null;
 /** способность, для которой ждём клик по доске */
 let pending: AbilityId | null = null;
 let pointer = { x: 0, y: 0 };
@@ -85,6 +92,10 @@ const weaponButtons = WEAPON_IDS.map((id, i) => {
   return makeButton('weapon-items', w.icon, WEAPON_KEYS[i], w.name, String(w.cost), w.desc, () => arm(id));
 });
 
+$('tab-orders').onclick = () => { ordersOpen = !ordersOpen; if (!ordersOpen) radioOpen = false; };
+$('tab-weapons').onclick = () => { weaponsOpen = !weaponsOpen; };
+$('ally-arm').onclick = () => { allyArm = !allyArm; };
+
 function toggleRadio() {
   if (!running || paused || world.over) return;
   radioOpen = !radioOpen;
@@ -92,8 +103,20 @@ function toggleRadio() {
   if (radioOpen) play('radio');
 }
 
+/** выдать оружие союзнику: сначала выберите фигуру, потом оно появится на ней */
+function armAlly(id: WeaponId) {
+  if (world.points[0] < WEAPONS[id].cost) return say(`Нужно ${WEAPONS[id].cost} очков`);
+  armWish = id;
+  pending = 'control';
+  radioOpen = false;
+  firstPick();
+}
+
 function arm(id: WeaponId) {
-  if (!running || paused || world.over || !world.control[0]) return;
+  if (!running || paused || world.over || startHold) return;
+  // без своей фигуры или для техники оружие уходит союзнику
+  const ctl = world.control[0];
+  if (allyArm || !ctl || ctl.vehicle) return armAlly(id);
   if (!world.arm(0, id)) return say(`Нужно ${WEAPONS[id].cost} очков`);
   // недоигранный выстрел не должен сразу бросить новую гранату
   tapFire = 0;
@@ -152,7 +175,7 @@ function ownPieceAt(x: number, y: number) {
 
 /** фигура, на которую нажали при выборе: своя или вражеская (для реинкарнации) */
 function pickAt(x: number, y: number) {
-  const list = world.pickable(0);
+  const list = armWish ? world.allyTargets(0) : world.pickable(0);
   const direct = world.piece(view.pieceAt(x, y) ?? -1);
   if (direct && list.includes(direct)) return direct;
   const p = view.point(x, y);
@@ -164,6 +187,14 @@ function pickAt(x: number, y: number) {
 function pickPiece(id: number) {
   const p = world.piece(id);
   if (!p) return;
+  if (armWish) {
+    const w = armWish;
+    armWish = null;
+    pending = null;
+    if (!world.armPiece(0, id, w)) return say('Не удалось выдать оружие');
+    play('buy');
+    return say(`Выдано: ${WEAPONS[w].icon} ${WEAPONS[w].name} — ${PIECES[p.type].name.toLowerCase()}`);
+  }
   const name = PIECES[p.type].name.toLowerCase(), foreign = p.side === 1;
   if (!world.takeControl(0, id)) return say(world.pickLocked ? 'Ждите, пока вашу фигуру вернут в строй' : `Реинкарнация стоит ${ability('control').cost} очков`);
   pending = null;
@@ -409,7 +440,7 @@ function arrowStick(now: number): { x: number; y: number } | null {
 }
 
 /** всё, что можно взять под управление */
-const pickable = () => [
+const pickable = () => armWish ? world.allyTargets(0).map((p) => ({ id: p.id, c: p.c, r: p.r })) : [
   ...world.pickable(0).map((p) => ({ id: p.id, c: p.c, r: p.r })),
   // технику берут только за плату
   ...(world.canUse(0, 'control') ? world.vehicles(0) : []).map((v) => ({ id: v.id, c: v.x, r: v.y })),
@@ -532,8 +563,19 @@ const LEVEL_NAMES: Record<Difficulty, string> = { innocent: 'невинный', 
 let pausedBefore = false;
 const settingsOpen = () => $('settings').classList.contains('open');
 
+/** окошко предпросмотра: создаём при первом открытии вкладки графики */
+let preview: StylePreview | null = null;
+function paintPreview() {
+  if ($('settings-body').dataset.tab !== 'graphics' || !$('settings').classList.contains('open')) return;
+  const canvas = $<HTMLCanvasElement>('preview');
+  const size = canvas.clientWidth || 260;
+  preview ??= new StylePreview(canvas);
+  preview.set(graphics, size, size);
+}
+
 function paintSettings() {
   view.setGraphics(graphics);
+  paintPreview();
   // в сохранённых настройках мог остаться незнакомый уровень
   if (!DIFFICULTIES.includes(graphics.level)) graphics.level = 'normal';
   const name = LEVEL_NAMES[graphics.level];
@@ -583,6 +625,8 @@ $('settings-close').onclick = toggleSettings;
 document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((tab) => (tab.onclick = () => {
   document.querySelectorAll<HTMLElement>('[data-tab]').forEach((n) => n.classList.toggle('active', n === tab));
   document.querySelectorAll<HTMLElement>('[data-pane]').forEach((n) => n.classList.toggle('active', n.dataset.pane === tab.dataset.tab));
+  $('settings-body').dataset.tab = tab.dataset.tab;
+  paintPreview();
 }));
 
 // Safari знает только префиксные имена, а на iPhone полного экрана для страниц нет вовсе
@@ -896,6 +940,7 @@ let statusHtml = '';
 function hud() {
   // уже сидим на фигуре — меню выбора не нужно
   if (pending === 'control' && world.control[0]) pending = null;
+  if (!pending) armWish = null;
   $('points').textContent = String(Math.floor(world.points[0]));
   $('botpoints').textContent = String(Math.floor(world.points[1]));
   $('kings').innerHTML = mode === 'domination' ? ([0, 1] as Side[]).map((s) =>
@@ -928,12 +973,20 @@ function hud() {
   radioButton.classList.toggle('active', radioOpen);
   $('radio').hidden = !radioOpen;
   const ctl = world.control[0], p = world.controlled(0), drone = world.drone(0);
-  $('weapons').hidden = !ctl || !!ctl.vehicle || radioOpen;
-  if (ctl) {
-    WEAPON_IDS.forEach((id, i) => paint(weaponButtons[i], WEAPONS[id].cost, world.canArm(0, id), ctl.weapon === id));
-    const w = ctl.weapon;
-    $('weapons-head').textContent = !w ? 'Выдайте фигуре оружие' : w === 'flame' ? `${WEAPONS[w].icon} топливо: ${ctl.ammo.toFixed(1)} с` : `${WEAPONS[w].icon} патроны: ${ctl.ammo} / ${WEAPONS[w].ammo}`;
-  }
+  $('abilities').hidden = !ordersOpen;
+  $('radio').hidden = !radioOpen || !ordersOpen;
+  $('weapons').hidden = !weaponsOpen;
+  $('tab-orders').classList.toggle('active', ordersOpen);
+  $('tab-weapons').classList.toggle('active', weaponsOpen);
+  $('ally-arm').classList.toggle('active', allyArm);
+  $('ally-arm').textContent = `👥 Выдать союзнику: ${allyArm ? 'вкл' : 'выкл'}`;
+  const own = !!ctl && !ctl.vehicle && !allyArm;
+  WEAPON_IDS.forEach((id, i) => paint(weaponButtons[i], WEAPONS[id].cost, own ? world.canArm(0, id) : world.points[0] >= WEAPONS[id].cost, own && ctl?.weapon === id));
+  const w = ctl?.weapon;
+  $('weapons-head').textContent = armWish ? `Выберите фигуру союзника: ${WEAPONS[armWish].icon} ${WEAPONS[armWish].name}`
+    : !own ? 'Нажмите оружие, затем союзную фигуру'
+    : !w ? 'Выдайте фигуре оружие'
+    : w === 'flame' ? `${WEAPONS[w].icon} топливо: ${ctl!.ammo.toFixed(1)} с` : `${WEAPONS[w].icon} патроны: ${ctl!.ammo} / ${WEAPONS[w].ammo}`;
   document.body.classList.toggle('touch', touchUI);
   const playing = running && !paused && !world.over;
   document.body.classList.toggle('riding', !!ctl?.vehicle);
@@ -1003,7 +1056,7 @@ function hud() {
 }
 
 function overlay(): Overlay {
-  const o: Overlay = { moves: world.manualMoves(0), selected: world.control[0]?.id, picks: pending === 'control' ? world.pickable(0) : [] };
+  const o: Overlay = { moves: world.manualMoves(0), selected: world.control[0]?.id, picks: pending === 'control' ? pickable().map((q) => ({ side: world.piece(q.id)?.side ?? 0, c: q.c, r: q.r })) : [], overview: pending === 'bomb' || pending === 'carpet' };
   const ctl = world.control[0];
   const ride = world.vehicle(0);
   if (ride) o.ride = ride;
@@ -1103,5 +1156,8 @@ view.renderer.setAnimationLoop((now) => {
 
 paintSettings();
 showMenu();
+// первый запуск: предлагаем обучение; потом его можно открыть из меню
+document.querySelectorAll<HTMLButtonElement>('[data-tutorial]').forEach((b) => (b.onclick = () => openTutorial()));
+if (!tutorialSeen()) openTutorial();
 // для отладки и автотестов в браузере
 Object.assign(window, { game: { get world() { return world; }, view } });

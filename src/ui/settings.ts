@@ -1,4 +1,5 @@
 import type { Difficulty } from '../sim/bot';
+import type { BoardStyle, Gloss, PieceStyle, TimeOfDay } from '../render/style';
 
 /** Настройки игры и графики: живут в localStorage, применяются сразу. */
 export interface Graphics {
@@ -6,7 +7,15 @@ export interface Graphics {
   shadows: 'off' | 'soft' | 'sharp';
   effects: 'low' | 'mid' | 'high';
   shake: 'on' | 'off';
-  board: 'auto' | 'wood' | 'gray';
+  board: BoardStyle;
+  /** стиль фигур: классика, дерево, стекло, металл, мрамор */
+  piecesStyle: PieceStyle;
+  /** блеск материалов: матовые, обычные, глянцевые */
+  gloss: Gloss;
+  /** время суток: небо, освещение */
+  time: TimeOfDay;
+  /** туман вдали */
+  fog: 'on' | 'off';
   /** сложность бота */
   level: Difficulty;
 }
@@ -21,7 +30,7 @@ const KEY = 'chess-front-graphics';
 
 /** на сенсорных устройствах по умолчанию среднее качество */
 export function loadGraphics(touch: boolean): Graphics {
-  const base: Graphics = { ...PRESETS[touch ? 'mid' : 'high'], shake: 'on', board: 'auto', level: touch ? 'easy' : 'normal' };
+  const base: Graphics = { ...PRESETS[touch ? 'mid' : 'high'], shake: 'on', board: 'auto', piecesStyle: 'classic', gloss: 'normal', time: 'day', fog: 'off', level: touch ? 'easy' : 'normal' };
   try {
     return { ...base, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') };
   } catch {

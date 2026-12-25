@@ -4,7 +4,10 @@ import type { PieceType, Side } from '../sim/config';
 
 const std = (color: string, rough = 0.5, metal = 0.15) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
 export const SIDE_COLOR = ['#3fa9ff', '#ff5340'];
-const SKIN = [std('#f4ead0', 0.4), std('#33343f', 0.35, 0.4)];
+/** материал тела фигур: меняется стилем в настройках */
+const SKIN: THREE.Material[] = [std('#f4ead0', 0.4), std('#33343f', 0.35, 0.4)];
+export const skinOf = (side: Side) => SKIN[side];
+export function setSkin(side: Side, m: THREE.Material) { SKIN[side] = m; }
 const TEAM = SIDE_COLOR.map((c) => new THREE.MeshBasicMaterial({ color: c }));
 const DARK = std('#22252b', 0.4, 0.6);
 const METAL = std('#8a929c', 0.35, 0.7);
@@ -26,7 +29,7 @@ const lathe = (key: string, pts: [number, number][]) => geo('l' + key, () => new
 
 export function pieceModel(type: PieceType, side: Side): THREE.Group {
   const g = new THREE.Group();
-  const m = SKIN[side];
+  const m = SKIN[side] as THREE.MeshStandardMaterial;
   // цветное кольцо, чтобы на большой доске стороны читались издалека
   const ring = mesh(geo('team', () => new THREE.RingGeometry(0.4, 0.52, 24).rotateX(-Math.PI / 2)), TEAM[side], 0, 0.02, 0);
   ring.castShadow = false;

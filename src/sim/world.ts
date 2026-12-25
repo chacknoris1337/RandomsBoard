@@ -974,6 +974,22 @@ export class World {
     return true;
   }
 
+  /** союзные фигуры, которым можно выдать оружие: все, кроме короля и солдат */
+  allyTargets(side: Side): Piece[] {
+    return this.army(side).filter((p) => p.type !== 'k' && p.type !== 's');
+  }
+
+  /** выдать оружие любой своей фигуре; управляемой — сразу, остальным — до первого выстрела */
+  armPiece(side: Side, id: number, weapon: WeaponId): boolean {
+    const p = this.piece(id);
+    if (this.over || !p || p.side !== side || !this.allyTargets(side).includes(p) || this.points[side] < WEAPONS[weapon].cost) return false;
+    this.points[side] -= WEAPONS[weapon].cost;
+    const ammo = WEAPONS[weapon].ammo;
+    if (this.control[side]?.id === id) Object.assign(this.control[side]!, { weapon, ammo, reload: 0.2, trigger: false });
+    else p.arm = { weapon, ammo, reload: 0 };
+    return true;
+  }
+
   canArm(side: Side, id: WeaponId) { return !this.over && !!this.controlled(side) && this.points[side] >= WEAPONS[id].cost; }
 
   /** выдать управляемой фигуре оружие с полным боезапасом */
