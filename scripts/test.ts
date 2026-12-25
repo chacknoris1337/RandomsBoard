@@ -533,15 +533,30 @@ for (const mode of ['classic', 'sapper', 'domination'] as const) {
   assert.ok(w.takeControl(0, foe.id), 'игрок пересаживается на неё');
   assert.equal(w.control[1], null, 'у бота управление сняли');
 }
-{ // иногда фигура приходит с оружием
-  const lucky = new World(() => 0, false), unlucky = new World(() => 0.99, false);
-  for (const [w, weapon] of [[lucky, ARM.weapons[0]], [unlucky, null]] as const) {
-    kings(w);
-    const me = put(w, 'n', 0, 10, 10);
-    w.points[0] = 1000;
-    w.takeControl(0, me.id);
-    assert.equal(w.control[0]!.weapon, weapon, 'шанс оружия у фигуры');
-  }
+{ // оружие, с которым фигура появилась, переходит к управляемой, а после снятия остаётся у неё
+  const w = empty(true); kings(w);
+  const me = put(w, 'n', 0, 10, 10);
+  me.arm = { weapon: ARM.weapons[0], ammo: WEAPONS[ARM.weapons[0]].ammo, reload: 0 };
+  w.points[0] = 1000;
+  assert.ok(w.takeControl(0, me.id));
+  assert.equal(w.control[0]!.weapon, ARM.weapons[0], 'оружие у управляемой');
+  assert.equal(me.arm, undefined);
+  w.release(0);
+  assert.equal((me as { arm?: { weapon: string } }).arm?.weapon, ARM.weapons[0], 'недорасстрелянное оружие остаётся у фигуры');
+}
+{ // вооружённая фигура без управления стреляет сама
+  const w = empty(true); kings(w);
+  const foe = put(w, 'n', 1, 10, 10), gunner = put(w, 'r', 0, 10, 14);
+  gunner.arm = { weapon: 'rifle', ammo: WEAPONS.rifle.ammo, reload: 0 };
+  run(w, 4);
+  assert.ok(!foe.alive || (gunner.arm?.ammo ?? 0) < WEAPONS.rifle.ammo, 'стреляет без управления');
+}
+{ // оружие при появлении: у части фигур, не у королей
+  const w = new World(rng);
+  const armed = w.pieces.filter((p) => p.arm);
+  assert.ok(armed.length > 0 && armed.every((p) => p.type !== 'k'), 'оружие у части фигур, не у королей');
+  const none = new World(() => 0.99);
+  assert.ok(none.pieces.every((p) => !p.arm), 'без удачи по шансу оружия нет');
 }
 const used = new Set<string>();
 const durations: number[] = [];

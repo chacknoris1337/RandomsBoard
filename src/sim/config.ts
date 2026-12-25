@@ -81,7 +81,7 @@ export const WEAPONS: Record<WeaponId, { name: string; icon: string; cost: numbe
 /** скрытое нападение: вражеская фигура служит вам столько секунд, потом гибнет */
 export const HIDDEN = { life: 10 };
 /** шанс, что фигура под управлением получит оружие (ружьё, автомат или гранату) */
-export const ARM = { chance: 0.15, weapons: ['rifle', 'gun', 'grenade'] as WeaponId[] };
+export const ARM = { chance: 0.15, weapons: ['rifle', 'grenade', 'flame'] as WeaponId[] };
 export const ability = (id: AbilityId) => ABILITIES.find((a) => a.id === id)!;
 
 export const RIFLE = { rate: 0.9, speed: 45, range: 18, damage: 34 };

@@ -34,6 +34,8 @@ export interface Piece extends Unit {
   born: Fallen;
   /** скрытое нападение: чей была фигура и сколько секунд ещё её держат */
   masked?: { owner: Side; left: number };
+  /** оружие, с которым фигура появилась: стреляет сама, пока ею никто не управляет */
+  arm?: { weapon: WeaponId; ammo: number; reload: number };
 }
 export interface Fallen { type: PieceType; c: number; r: number }
 export interface Tank {
@@ -96,6 +98,8 @@ export type GameEvent =
 
 /** на маленькой доске 8×8 большие взрывы слабее расходятся, а королям нужен запас */
 const SMALL = { blast: 0.55, kingHp: 2.6, crates: 2 };
+/** вооружённая фигура стреляет очередями с передышками, как бот: доля времени огня и разброс прицела */
+const AUTO_FIRE = 0.85, AUTO_AIM = 0.5;
 const BACK: PieceType[] = ['r', 'n', 'b', 'q', 'k', 'b', 'n', 'r'];
 /** область захвата: центр, владелец и прогресс (+1 — игрок, −1 — бот) */
 export interface Zone { x: number; y: number; half: number; owner: Side | null; progress: number }
@@ -170,6 +174,7 @@ export class World {
         this.add(type, 1, col + i, SIZE - PAWN_ROW);
       }
     }
+    for (const p of this.pieces) this.rollArm(p);
     for (let i = 0; i < (this.small ? SMALL.crates : CRATES.count) * rules.regiments; i++) this.spawnCrate();
   }
 
@@ -604,6 +609,7 @@ export class World {
     if (i === 0) this.healing[side] = 0;
     const p = this.add(f.type, side, spot.c, spot.r);
     p.born = f;
+    this.rollArm(p);
     p.shield = REVIVE_SHIELD;
     this.reveal(spot.c, spot.r);
     this.emit({ type: 'revive', piece: p, auto });
@@ -960,8 +966,10 @@ export class World {
       p.side = side;
     }
     // солдат приходит со своим ружьём; остальным иногда везёт с оружием
-    const weapon = p.type === 's' ? 'rifle' : this.random() < ARM.chance ? ARM.weapons[Math.floor(this.random() * ARM.weapons.length)] : null;
-    this.control[side] = { id: p.id, weapon, ammo: weapon ? WEAPONS[weapon].ammo : 0, trigger: false, aimC: p.c, aimR: p.r + forward(side), reload: 0, dx: 0, dy: 0 };
+    const arm = p.arm;
+    const weapon = p.type === 's' ? 'rifle' : arm?.weapon ?? null;
+    this.control[side] = { id: p.id, weapon, ammo: p.type === 's' ? WEAPONS.rifle.ammo : arm?.ammo ?? 0, trigger: false, aimC: p.c, aimR: p.r + forward(side), reload: arm?.reload ?? 0, dx: 0, dy: 0 };
+    p.arm = undefined;
     p.wait = 0;
     return true;
   }
@@ -977,8 +985,10 @@ export class World {
   }
 
   release(side: Side) {
-    const p = this.controlled(side);
+    const p = this.controlled(side), c = this.control[side];
     if (p) p.wait = PIECES[p.type].cooldown;
+    // недорасстрелянное оружие остаётся у фигуры
+    if (p && c && !c.vehicle && c.weapon && c.ammo > 0 && p.type !== 's') p.arm = { weapon: c.weapon, ammo: c.ammo, reload: c.reload };
     this.control[side] = null;
   }
 
@@ -1081,6 +1091,7 @@ export class World {
     this.updateMinefield(dt);
     if (!this.over) this.updateZones(dt);
     this.updateMasks(dt);
+    this.updateArmed(dt);
     if (!this.over) this.updateRespawn(dt);
     if (!this.over && this.time >= this.rules.timeLimit) {
       const [a, b] = this.mode === 'domination' ? this.score : [this.king(0)?.hp ?? 0, this.king(1)?.hp ?? 0];
@@ -1107,6 +1118,50 @@ export class World {
     }
   }
 
+  /** оружие при появлении: редко, и не у королей и солдат */
+  private rollArm(p: Piece) {
+    if (p.type === 'k' || p.type === 's' || this.random() >= ARM.chance) return;
+    const weapon = ARM.weapons[Math.floor(this.random() * ARM.weapons.length)];
+    p.arm = { weapon, ammo: WEAPONS[weapon].ammo, reload: 0 };
+  }
+
+  /** дальность, с которой вооружённая фигура открывает огонь (как у бота) */
+  private armRange(w: WeaponId) {
+    return w === 'gun' ? GUN.range - 1 : w === 'rifle' ? RIFLE.range - 6 : w === 'flame' ? FLAME.range - 0.5 : GRENADE.range - 0.5;
+  }
+
+  /** вооружённые фигуры без управления стреляют сами: по ближайшей вражеской цели в дальности, сначала по танкам и королям */
+  private updateArmed(dt: number) {
+    for (const p of [...this.pieces]) {
+      const arm = p.arm;
+      if (!p.alive || !arm || this.over || this.control[p.side]?.id === p.id) continue;
+      const foe: Side = p.side === 0 ? 1 : 0;
+      const from = this.pos(p);
+      const range = this.armRange(arm.weapon);
+      const d = (x: number, y: number) => Math.hypot(x - from.x, y - from.y);
+      const tank = this.tanks.find((t) => t.side === foe && d(t.x, t.y) <= range && this.sight(from.x, from.y, t.x, t.y));
+      const foeman = tank ? undefined : this.army(foe)
+        .map((e) => ({ e, at: this.pos(e) }))
+        .filter(({ at }) => d(at.x, at.y) <= range && this.sight(from.x, from.y, at.x, at.y))
+        .sort((a, b) => d(a.at.x, a.at.y) - d(b.at.x, b.at.y) - (a.e.type === 'k' ? 4 : 0) + (b.e.type === 'k' ? 4 : 0))[0];
+      const aim = tank ? { x: tank.x, y: tank.y } : foeman?.at ?? { x: from.x, y: from.y };
+      const target = !!tank || !!foeman;
+      const ctl: Control = { id: p.id, weapon: arm.weapon, ammo: arm.ammo, trigger: false, aimC: aim.x, aimR: aim.y, reload: arm.reload, dx: 0, dy: 0 };
+      ctl.reload -= dt;
+      if (target && this.time % 4 < 4 * AUTO_FIRE) {
+        ctl.trigger = true;
+        // разброс прицела, как у бота на среднем уровне
+        ctl.aimC += Math.sin(this.time * 5 + p.id) * AUTO_AIM;
+        ctl.aimR += Math.cos(this.time * 7 + p.id) * AUTO_AIM;
+        this.shoot(p.side, p, ctl, dt);
+      }
+      arm.ammo = ctl.ammo;
+      arm.reload = ctl.reload;
+      // гранату бросили — оружия больше нет
+      if (!ctl.weapon || ctl.ammo <= 0) p.arm = undefined;
+    }
+  }
+
   private updateControl(dt: number) {
     for (const side of [0, 1] as Side[]) {
       const ctl = this.control[side];
@@ -1121,33 +1176,39 @@ export class World {
       ctl.reload -= dt;
       if (!p) { this.release(side); continue; }
       if (!ctl.trigger || !ctl.weapon || ctl.ammo <= 0) continue;
-      const from = this.pos(p);
-      const dir = Math.atan2(ctl.aimR - from.y, ctl.aimC - from.x);
-      if (ctl.weapon === 'gun' || ctl.weapon === 'rifle') {
-        if (ctl.reload > 0) continue;
-        const gun = ctl.weapon === 'gun' ? GUN : RIFLE;
-        ctl.reload = gun.rate;
-        ctl.ammo--;
-        const spread = ctl.weapon === 'gun' ? (this.random() - 0.5) * GUN.spread * 2 : 0;
-        this.fire(side, from.x, from.y, dir + spread, gun.speed, gun.range, gun.damage);
-      } else if (ctl.weapon === 'rocket') {
-        if (ctl.reload > 0) continue;
-        ctl.reload = ROCKET.rate;
-        ctl.ammo--;
-        this.shells.push({ id: this.nextId++, side, x: from.x, y: from.y, tx: from.x + Math.cos(dir) * ROCKET.range, ty: from.y + Math.sin(dir) * ROCKET.range, left: ROCKET.range / ROCKET.speed, rocket: true });
-        this.emit({ type: 'rocket', side, x: from.x, y: from.y, dir });
-      } else if (ctl.weapon === 'grenade') {
-        if (ctl.reload > 0) continue;
-        const d = Math.min(GRENADE.range, Math.hypot(ctl.aimC - from.x, ctl.aimR - from.y));
-        this.grenades.push({ id: this.nextId++, side, x0: from.x, y0: from.y, tx: from.x + Math.cos(dir) * d, ty: from.y + Math.sin(dir) * d, t: 0 });
-        this.emit({ type: 'throw', side });
-        // граната одноразовая
-        Object.assign(ctl, { weapon: null, ammo: 0, trigger: false });
-      } else {
-        ctl.ammo = Math.max(0, ctl.ammo - dt);
-        this.burn(side, from, dir, dt);
-      }
+      this.shoot(side, p, ctl, dt);
     }
+  }
+
+  /** выстрел или бросок из оружия фигуры: управляемой или вооружённой без управления */
+  private shoot(side: Side, p: Piece, ctl: Control, dt: number) {
+    const from = this.pos(p);
+    const dir = Math.atan2(ctl.aimR - from.y, ctl.aimC - from.x);
+    if (ctl.weapon === 'gun' || ctl.weapon === 'rifle') {
+      if (ctl.reload > 0) return;
+      const gun = ctl.weapon === 'gun' ? GUN : RIFLE;
+      ctl.reload = gun.rate;
+      ctl.ammo--;
+      const spread = ctl.weapon === 'gun' ? (this.random() - 0.5) * GUN.spread * 2 : 0;
+      this.fire(side, from.x, from.y, dir + spread, gun.speed, gun.range, gun.damage);
+    } else if (ctl.weapon === 'rocket') {
+      if (ctl.reload > 0) return;
+      ctl.reload = ROCKET.rate;
+      ctl.ammo--;
+      this.shells.push({ id: this.nextId++, side, x: from.x, y: from.y, tx: from.x + Math.cos(dir) * ROCKET.range, ty: from.y + Math.sin(dir) * ROCKET.range, left: ROCKET.range / ROCKET.speed, rocket: true });
+      this.emit({ type: 'rocket', side, x: from.x, y: from.y, dir });
+    } else if (ctl.weapon === 'grenade') {
+      if (ctl.reload > 0) return;
+      const d = Math.min(GRENADE.range, Math.hypot(ctl.aimC - from.x, ctl.aimR - from.y));
+      this.grenades.push({ id: this.nextId++, side, x0: from.x, y0: from.y, tx: from.x + Math.cos(dir) * d, ty: from.y + Math.sin(dir) * d, t: 0 });
+      this.emit({ type: 'throw', side });
+      // граната одноразовая
+      Object.assign(ctl, { weapon: null, ammo: 0, trigger: false });
+    } else {
+      ctl.ammo = Math.max(0, ctl.ammo - dt);
+      this.burn(side, from, dir, dt);
+    }
+
   }
 
   private fire(side: Side, x: number, y: number, dir: number, speed: number, range: number, damage: number) {
