@@ -1,6 +1,6 @@
 import './style.css';
 import { StylePreview } from './render/preview';
-import { openTutorial, tutorialSeen } from './ui/tutorial';
+import { openTutorial, tutorialSeen, observe, tickTutorial, closeTutorial } from './ui/tutorial';
 import { Overlay, TOUCH, View } from './render/view';
 import { MapId, mapAllowed, MAPS } from './sim/maps';
 import { Graphics, loadGraphics, PRESETS, saveGraphics } from './ui/settings';
@@ -24,6 +24,8 @@ let paused = false;
 let startHold = false;
 /** вкладки приказов и оружия: по умолчанию спрятаны */
 let ordersOpen = true, weaponsOpen = false;
+/** полигон обучения: матч без бота, очки пополняются */
+let training = false;
 /** выдать оружие союзнику вместо своей фигуры; и само оружие, которое ждёт фигуру */
 let allyArm = false;
 let armWish: WeaponId | null = null;
@@ -725,6 +727,8 @@ function stepDemo() {
 }
 
 function showMenu() {
+  training = false;
+  closeTutorial();
   running = false;
   startHold = false;
   pending = null;
@@ -745,7 +749,7 @@ function start() {
   document.body.classList.remove('menu', 'watch');
   view.setDemo(false);
   view.resize();
-  world = new World(Math.random, true, mode, map);
+  world = training ? new World(Math.random, true, 'classic', 'random') : new World(Math.random, true, mode, map);
   bot = new Bot(world, 1, graphics.level, TOUCH, loadSkill());
   view.reset();
   pending = null;
@@ -765,7 +769,13 @@ function start() {
   $('pause').classList.remove('active');
   $('modal').classList.remove('open');
   say('Война началась');
-  banner(MODES[mode].name);
+  banner(training ? 'Полигон' : MODES[mode].name);
+}
+
+/** полигон обучения: тот же матч, но без бота */
+function startTraining() {
+  training = true;
+  start();
 }
 
 document.querySelectorAll<HTMLButtonElement>('[data-go]').forEach((b) => (b.onclick = () => page(b.dataset.go!)));
@@ -874,6 +884,7 @@ function finish(winner: Side | null) {
 // ───────────── события симуляции ─────────────
 
 function onEvent(e: GameEvent) {
+  if (training) observe(e, world);
   view.handle(e, world);
   switch (e.type) {
     case 'shot': play('shot'); break;
@@ -925,8 +936,10 @@ function onEvent(e: GameEvent) {
       }
       break;
     case 'over':
-      bot.matchEnded(e.winner);
-      if (bot.adaptive) saveSkill(bot.skill);
+      if (!training) {
+        bot.matchEnded(e.winner);
+        if (bot.adaptive) saveSkill(bot.skill);
+      }
       finish(e.winner);
       break;
   }
@@ -1143,13 +1156,18 @@ view.renderer.setAnimationLoop((now) => {
   if (running && !paused && !startHold) {
     acc += dt;
     for (; acc >= STEP; acc -= STEP) {
-      bot.update(STEP);
-      if (bot.adaptive) saveSkill(bot.skill);
+      if (training) {
+        world.points[0] = Math.max(world.points[0], 150);
+      } else {
+        bot.update(STEP);
+        if (bot.adaptive) saveSkill(bot.skill);
+      }
       world.update(STEP);
       for (const e of world.events.splice(0)) onEvent(e);
     }
     if (bannerTimer > 0 && (bannerTimer -= dt) <= 0) $('banner').classList.remove('show');
   }
+  if (training && running) tickTutorial(world);
   hud();
   view.update(world, overlay(), paused ? 0 : dt);
 });
@@ -1157,7 +1175,8 @@ view.renderer.setAnimationLoop((now) => {
 paintSettings();
 showMenu();
 // первый запуск: предлагаем обучение; потом его можно открыть из меню
-document.querySelectorAll<HTMLButtonElement>('[data-tutorial]').forEach((b) => (b.onclick = () => openTutorial()));
-if (!tutorialSeen()) openTutorial();
+const TRAINING_HOOKS = { begin: startTraining, exit: showMenu };
+document.querySelectorAll<HTMLButtonElement>('[data-tutorial]').forEach((b) => (b.onclick = () => openTutorial(TRAINING_HOOKS)));
+if (!tutorialSeen()) openTutorial(TRAINING_HOOKS);
 // для отладки и автотестов в браузере
 Object.assign(window, { game: { get world() { return world; }, view } });
