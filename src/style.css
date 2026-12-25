@@ -1,0 +1,311 @@
+[hidden] { display: none !important; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { display: flex; height: 100vh; height: 100dvh; overflow: hidden; background: #121722; color: #ece9e0; font: 14px/1.45 system-ui, sans-serif; user-select: none; }
+#hud { width: 300px; flex: none; overflow-y: auto; padding: 14px; background: #1a202c; border-right: 1px solid #ffffff14; display: flex; flex-direction: column; gap: 10px; }
+#stage { flex: 1; min-width: 0; min-height: 0; position: relative; }
+#stage canvas { position: absolute; inset: 0; width: 100% !important; height: 100% !important; touch-action: none; }
+h1 { font-size: 20px; }
+h2 { font-size: 26px; }
+button { font: inherit; color: inherit; cursor: pointer; border: 1px solid #ffffff22; background: #2a3344; border-radius: 8px; padding: 7px 10px; }
+button:hover:not(:disabled) { background: #37435a; }
+button.active { border-color: #ffe23d; background: #5c4c17; }
+.king { display: grid; grid-template-columns: 34px 1fr 40px; gap: 6px; align-items: center; font-size: 12px; }
+.king div { height: 10px; border-radius: 5px; background: #0006; overflow: hidden; }
+.king i { display: block; height: 100%; }
+.money b { font-size: 30px; color: #ffd24a; margin-right: 8px; }
+.money i { font-style: normal; }
+#top, #orders { display: flex; flex-direction: column; gap: 8px; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.panel { border: 1px solid #ffd24a55; border-radius: 10px; padding: 6px; background: #ffd24a10; }
+.panel[hidden] { display: none; }
+.panel-head { font-size: 12px; color: #ffd24a; margin-bottom: 4px; }
+.ability { display: grid; grid-template-columns: 22px 1fr; column-gap: 4px; align-items: center; text-align: left; position: relative; overflow: hidden; padding: 5px 6px; font-size: 12px; line-height: 1.2; }
+.ability > span { grid-row: span 2; font-size: 17px; }
+.ability em { font-style: normal; color: #ffd24a; font-weight: 700; }
+.ability s { text-decoration: none; }
+.ability.poor { opacity: .5; }
+.ability u { position: absolute; left: 0; bottom: 0; height: 3px; background: #ffd24a; }
+#status { min-height: 58px; border-radius: 8px; background: #ffffff0c; padding: 8px 10px; font-size: 13px; }
+#status button { margin-top: 6px; }
+#log { list-style: none; font-size: 12px; color: #9aa5b8; min-height: 72px; }
+#log li:first-child { color: #fff; }
+.row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; }
+#banner { position: absolute; top: 14px; left: 0; right: 0; text-align: center; font-size: 30px; font-weight: 800; color: #ffd24a; text-shadow: 0 2px 8px #000; pointer-events: none; opacity: 0; transition: opacity .25s; z-index: 2; }
+#banner.show { opacity: 1; }
+#modal { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: #0b0e1499; z-index: 3; padding: 16px; }
+.card { background: #1d2432; border: 1px solid #ffffff22; border-radius: 14px; padding: 22px; max-width: 520px; max-height: 100%; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+.card ul { padding-left: 18px; }
+.card .row { margin: 0; }
+button.primary { background: #ffd24a; color: #221a00; font-weight: 700; font-size: 16px; padding: 10px 18px; }
+button.primary:hover:not(:disabled) { background: #ffdf7a; }
+#hud > * { flex-shrink: 0; }
+/* главное меню: кнопки слева, партия ботов справа */
+#home, #demo-tag { display: none; }
+body.menu #hud, body.menu #banner { display: none; }
+body.menu #home { display: flex; flex: 1 1 0; min-width: 0; min-height: 0; overflow-y: auto; padding: 24px; background: radial-gradient(circle at 30% 20%, #2b354b, #151a25 70%); border-right: 1px solid #ffffff1c; }
+body.menu #stage { flex: 1 1 0; }
+body.menu #demo-tag { display: block; position: absolute; top: 14px; right: 14px; z-index: 2; padding: 5px 12px; border-radius: 999px; background: #000a; font-size: 13px; pointer-events: none; }
+body.menu #stage { cursor: pointer; }
+body.menu.watch #home { display: none; }
+body.menu #demo-tag { max-width: calc(100% - 28px); text-align: center; }
+.home-inner { margin: auto; width: 100%; max-width: 380px; display: flex; flex-direction: column; gap: 14px; }
+.logo { font-size: 72px; line-height: 1; color: #ffd24a; }
+.home-inner h1 { font-size: clamp(32px, 4.5vw, 54px); line-height: 1.05; text-transform: uppercase; letter-spacing: .02em; }
+.tagline { color: #9aa5b8; margin-bottom: 10px; }
+.home-inner nav { display: none; flex-direction: column; gap: 10px; }
+.home-inner nav.open { display: flex; }
+.home-inner nav button { padding: 13px 18px; font-size: 17px; text-align: left; }
+.home-inner nav button small { display: block; font-size: 12px; font-weight: 400; opacity: .7; }
+.home-inner ul { padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
+@media (max-width: 760px) {
+  /* на телефоне: демо сверху, кнопки снизу */
+  body.menu { flex-direction: column-reverse; }
+  body.menu #home { border-right: 0; flex-basis: 20%; }
+  .logo, .tagline { display: none; }
+}
+.zones { font-size: 12px; }
+.zones b { font-size: 14px; }
+/* четыре режима должны помещаться в меню на невысоком экране */
+.home-inner nav[data-page="mode"] button { padding: 9px 16px; }
+@media (max-height: 820px) { .home-inner nav.open ~ * { display: none; } .logo { font-size: 48px; } .tagline { display: none; } }
+
+/* сенсорное управление поверх поля */
+#touch { position: fixed; z-index: 4; left: 0; right: 0; bottom: var(--dock, 16px); display: flex; justify-content: space-between; align-items: flex-end; padding: 0 14px; pointer-events: none; height: 0; }
+#touch > * { pointer-events: auto; touch-action: none; }
+.joy { position: relative; width: 124px; height: 124px; margin-top: -124px; border-radius: 50%; border: 2px solid #ffffff55; background: #0006; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.joy i { position: absolute; left: 37px; top: 37px; width: 46px; height: 46px; border-radius: 50%; background: #ffffffaa; display: grid; place-items: center; font-style: normal; font-size: 24px; pointer-events: none; }
+.joy small { position: absolute; left: 0; right: 0; bottom: 8px; text-align: center; font-size: 10px; color: #ffffffaa; pointer-events: none; }
+.joy[hidden] { display: none; }
+#aim { margin-left: auto; border-color: #ff8a7acc; background: #b02a1e66; }
+#aim i { background: #b02a1ee6; border: 2px solid #ffffff99; }
+#aim.off { opacity: 0.4; }
+
+/* патроны: всегда на виду, пока у фигуры есть оружие */
+#ammo { position: fixed; z-index: 5; bottom: 16px; left: calc(50% + 150px); transform: translateX(-50%); min-width: 124px; padding: 6px 12px 10px; border-radius: 12px; background: #1a202ce6; border: 2px solid #ffd24a88; text-align: center; pointer-events: none; overflow: hidden; }
+#ammo[hidden] { display: none; }
+#ammo b { display: block; font-size: 24px; line-height: 1.1; color: #ffd24a; white-space: nowrap; }
+#ammo span { font-size: 10px; color: #9aa5b8; }
+#ammo u { position: absolute; left: 0; bottom: 0; height: 5px; background: #ffd24a; }
+#ammo.empty { border-color: #ff5340; }
+#ammo.empty b { color: #ff5340; }
+body.menu #ammo { display: none; }
+body.touch #ammo { left: auto; right: 14px; transform: none; bottom: calc(var(--dock, 16px) + 134px); }
+body:not(.touch) #touch, body.menu #touch { display: none; }
+
+/* телефоны: поле на весь экран, интерфейс поверх него */
+@media (max-width: 760px), (pointer: coarse) and (max-height: 600px) {
+  body:not(.menu) { display: block; }
+  body:not(.menu) #stage { position: fixed; inset: 0; }
+  body:not(.menu) #hud { position: fixed; inset: 0; z-index: 2; width: auto; padding: 0; gap: 4px; background: none; border: 0; overflow: hidden; pointer-events: none; }
+  body:not(.menu) #hud > * { pointer-events: auto; }
+  body:not(.menu) #hud > #touch { pointer-events: none; }
+  #top { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: center; background: #1a202ce6; padding: calc(4px + env(safe-area-inset-top)) 8px 4px; }
+  #top h1 { display: none; }
+  .money { text-align: right; line-height: 1.1; }
+  .money b { font-size: 22px; margin: 0; display: block; }
+  .money span { font-size: 10px; color: #9aa5b8; }
+  .king { grid-template-columns: 28px 1fr 46px; font-size: 11px; }
+  .king div { height: 7px; }
+  body:not(.menu) #tools { order: 1; margin: 0; padding: 0 6px; justify-content: flex-end; flex-wrap: nowrap; }
+  #tools span { display: none; }
+  #tools button { min-width: 40px; min-height: 36px; background: #2a3344d0; }
+  #status { order: 2; min-height: 0; align-self: flex-start; margin: 0 6px; padding: 5px 8px; background: #1a202cd0; font-size: 11px; max-width: 70%; }
+  #status button { padding: 8px 12px; }
+  #log { display: none; }
+  #orders { order: 3; margin-top: auto; gap: 4px; background: #1a202ce6; padding: 5px 5px calc(5px + env(safe-area-inset-bottom)); max-height: 55%; overflow-y: auto; }
+  #abilities { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+  .panel .grid { grid-template-columns: repeat(4, 1fr); }
+  #weapon-items { grid-template-columns: repeat(5, 1fr) !important; }
+  .ability { display: flex; flex-direction: column; justify-content: center; gap: 1px; min-height: 52px; padding: 4px 1px; text-align: center; font-size: 10px; min-width: 0; }
+  .ability > span { font-size: 20px; line-height: 1.1; }
+  .ability b { font-weight: 500; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .ability b i { display: none; }
+  #banner { top: 96px; font-size: 20px; }
+}
+.ability b i { font-style: normal; }
+
+/* телефон горизонтально: джойстики по нижним углам, приказы крупно между ними */
+@media (pointer: coarse) and (max-height: 500px) {
+  body:not(.menu) #top { grid-template-columns: 1fr auto; padding-top: 3px; padding-bottom: 3px; }
+  .money b { display: inline; font-size: 26px; margin-right: 6px; }
+  .money span { font-size: 12px; }
+  .king { font-size: 13px; }
+  .king div { height: 9px; }
+  .zones { font-size: 14px; }
+  body:not(.menu) #tools { gap: 6px; }
+  #tools button { min-width: 50px; min-height: 42px; font-size: 19px; }
+  body:not(.menu) #status { align-self: flex-start; margin: 2px 8px; max-width: 70%; font-size: 13px; display: flex; align-items: center; gap: 10px; }
+  #status br, #status .how { display: none; }
+  #status button { margin: 0; }
+  body:not(.menu) #orders { align-self: center; width: calc(100% - 300px - env(safe-area-inset-left) - env(safe-area-inset-right)); background: none; padding: 0 0 calc(4px + env(safe-area-inset-bottom)); max-height: 60%; }
+  .panel { background: #1a202cd9; padding: 2px; }
+  .panel-head { display: none; }
+  .ability { min-height: 44px; font-size: 10px; background-color: #2a3344e8; }
+  .ability > span { font-size: 19px; }
+  .ability em { font-size: 11px; line-height: 1.15; }
+  .ability b { line-height: 1.15; }
+  #weapon-items .ability { min-height: 36px; flex-direction: row; gap: 4px; font-size: 11px; }
+  #weapon-items .ability b { display: none; }
+  body.touch #touch { bottom: calc(10px + env(safe-area-inset-bottom)); padding: 0 calc(10px + env(safe-area-inset-right)) 0 calc(10px + env(safe-area-inset-left)); }
+  .joy { width: 110px; height: 110px; margin-top: -110px; }
+  .joy i { left: 32px; top: 32px; width: 42px; height: 42px; font-size: 21px; }
+  body.touch #ammo { right: calc(14px + env(safe-area-inset-right)); bottom: calc(148px + env(safe-area-inset-bottom)); padding: 4px 8px 9px; }
+  #ammo b { font-size: 18px; }
+  #banner { top: 108px; font-size: 24px; }
+}
+
+/* окно настроек — поверх меню и партии */
+#settings { position: fixed; inset: 0; z-index: 10; display: flex; overflow-y: auto; padding: 12px; background: #0b0e14b0; }
+#settings .card { margin: auto; width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 10px; padding: 18px; border-radius: 14px; background: #1a202c; border: 1px solid #ffffff22; }
+#settings h2 { font-size: 22px; }
+#level { width: 100%; height: 34px; accent-color: #ffd24a; cursor: pointer; touch-action: none; }
+#level-value { color: #ffd24a; font-size: 14px; }
+.range-ends { display: flex; justify-content: space-between; font-size: 11px; color: #9aa5b8; }
+.setting label { display: block; font-size: 12px; color: #9aa5b8; margin-bottom: 3px; }
+.seg { display: flex; gap: 4px; }
+.seg button { flex: 1; min-width: 0; min-height: 38px; padding: 6px 4px; font-size: 13px; }
+#fullscreen { min-height: 42px; }
+#fullscreen-note { font-size: 12px; color: #ffd24a; }
+#settings-close { min-height: 42px; }
+@media (max-height: 500px) {
+  #settings .card { max-width: 720px; gap: 6px; padding: 10px 14px; }
+  #settings h2 { font-size: 16px; }
+  .pane { grid-template-columns: 1fr 1fr; gap: 6px 14px; }
+  .pane[data-pane="game"] { grid-template-columns: 1fr; }
+  #fullscreen-note { grid-column: 1 / -1; }
+  #level { height: 22px; }
+  #fullscreen-note { font-size: 11px; }
+  .seg button, #fullscreen, #settings-close { min-height: 32px; }
+}
+
+/* выбор карты — окно посередине экрана */
+#maps { position: fixed; inset: 0; z-index: 9; display: flex; overflow-y: auto; padding: 12px; background: #0b0e14c0; }
+#maps .card { margin: auto; width: 100%; max-width: 760px; display: flex; flex-direction: column; gap: 10px; padding: 18px; border-radius: 14px; background: #1a202c; border: 1px solid #ffffff22; }
+#maps h2 { font-size: 22px; }
+#map-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.map { display: flex; flex-direction: column; gap: 4px; align-items: center; text-align: center; padding: 8px; line-height: 1.25; }
+.map canvas { width: 100%; max-width: 150px; aspect-ratio: 1; border-radius: 6px; }
+.map small { font-size: 11px; color: #9aa5b8; }
+.map.default { border-color: #ffd24a; }
+.map:disabled { opacity: .4; cursor: default; }
+.level-note { font-size: 12px; color: #9aa5b8; }
+@media (max-width: 480px) { #map-list { grid-template-columns: 1fr 1fr; } }
+@media (max-height: 500px) {
+  #maps .card { padding: 10px; gap: 6px; }
+  #map-list { grid-template-columns: repeat(4, 1fr); }
+  .map canvas { max-width: 80px; }
+  .map small { display: none; }
+}
+
+#status em { font-style: normal; }
+
+/* телефон вертикально: интерфейс в две тонкие полосы, поле остаётся видно */
+@media (max-width: 760px) and (orientation: portrait) {
+  body:not(.menu) #top { padding: calc(2px + env(safe-area-inset-top)) 8px 2px; gap: 0 8px; }
+  .money b { font-size: 22px; }
+  .money span { font-size: 11px; }
+  .king { font-size: 12px; }
+  .king div { height: 7px; }
+  .zones { font-size: 12px; }
+  body:not(.menu) #tools { gap: 3px; }
+  #tools button { min-width: 44px; min-height: 40px; padding: 4px 8px; font-size: 18px; }
+  /* подсказка — одна строка: что под управлением и кнопка */
+  body:not(.menu) #status { max-width: calc(100% - 12px); padding: 3px 6px; font-size: 13px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  #status br, #status .how { display: none; }
+  #status button { margin: 0; padding: 6px 12px; font-size: 13px; }
+  body:not(.menu) #orders { padding: 3px 4px calc(3px + env(safe-area-inset-bottom)); gap: 3px; }
+  .panel { padding: 0; border: 0; background: none; }
+  .panel-head { display: none; }
+  .ability { min-height: 54px; gap: 1px; padding: 3px 2px 4px; font-size: 11px; border-radius: 8px; }
+  .ability > span { font-size: 22px; }
+  .ability em { line-height: 1.1; }
+  #weapon-items .ability { flex-direction: row; gap: 5px; min-height: 42px; font-size: 13px; }
+  #weapon-items .ability b { display: none; }
+  .joy { width: 124px; height: 124px; margin-top: -124px; }
+  .joy i { left: 37px; top: 37px; width: 50px; height: 50px; font-size: 25px; }
+  .joy small { display: none; }
+  body.touch #ammo { bottom: calc(var(--dock, 16px) + 100px); min-width: 80px; padding: 2px 8px 6px; }
+  #ammo b { font-size: 15px; }
+  #ammo span { display: none; }
+  #banner { top: 74px; font-size: 16px; }
+}
+
+/* вкладки настроек: страницы лежат друг на друге, поэтому окно не прыгает по высоте */
+.tabs { display: flex; gap: 4px; padding: 4px; border-radius: 12px; background: #0005; }
+.tabs button { flex: 1; min-width: 0; padding: 7px 4px; border-color: transparent; background: none; font-size: 13px; transition: background .2s, border-color .2s; }
+.tabs button.active { background: #5c4c17; border-color: #ffe23d; }
+.panes { display: grid; }
+.pane { grid-area: 1 / 1; min-width: 0; display: grid; gap: 10px; align-content: start; visibility: hidden; opacity: 0; transform: translateX(18px); transition: opacity .22s, transform .22s, visibility .22s; }
+.pane.active { visibility: inherit; opacity: 1; transform: none; }
+
+/* переходы */
+#modal, #settings, #maps { visibility: hidden; opacity: 0; transition: opacity .25s, visibility .25s; }
+#modal.open, #settings.open, #maps.open { visibility: visible; opacity: 1; }
+#modal .card, #settings .card, #maps .card { transform: translateY(24px) scale(.94); transition: transform .3s cubic-bezier(.2, 1.3, .4, 1); }
+#modal.open .card, #settings.open .card, #maps.open .card { transform: none; }
+.home-inner nav.open > * { animation: from-left .35s ease-out backwards; }
+.home-inner nav.open > :nth-child(2) { animation-delay: .05s; }
+.home-inner nav.open > :nth-child(3) { animation-delay: .1s; }
+.home-inner nav.open > :nth-child(4) { animation-delay: .15s; }
+.home-inner nav.open > :nth-child(5) { animation-delay: .2s; }
+.home-inner nav.open > :nth-child(n+6) { animation-delay: .25s; }
+body:not(.menu) #hud > :not(#touch):not(#ammo), .panel:not([hidden]) { animation: rise .4s ease-out backwards; }
+button { transition: background-color .15s, border-color .15s, transform .1s; }
+button:active:not(:disabled) { transform: scale(.95); }
+@keyframes from-left { from { opacity: 0; transform: translateX(-24px); } }
+@keyframes rise { from { opacity: 0; transform: translateY(14px); } }
+#curtain { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center; background: radial-gradient(circle at 50% 45%, #2b354b, #0b0e14 70%); visibility: hidden; opacity: 0; transition: opacity .4s, visibility .4s; }
+#curtain.on { visibility: visible; opacity: 1; transition-duration: .25s; }
+#curtain span { font-size: 84px; line-height: 1; color: #ffd24a; transform: scale(.6) rotate(-25deg); transition: transform .5s cubic-bezier(.2, 1.4, .4, 1); }
+#curtain.on span { transform: none; }
+#curtain { padding: 16px; }
+#curtain small { font-size: 13px; color: #9aa5b8; letter-spacing: .2em; text-transform: uppercase; }
+.home-inner h1 small { display: block; font-size: .5em; color: #ffd24a; }
+.home-inner h1 em { display: block; margin-top: 4px; font-size: 13px; font-style: normal; font-weight: 500; color: #9aa5b8; letter-spacing: .2em; }
+#curtain b { font-size: 24px; text-transform: uppercase; letter-spacing: .12em; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* настройки: вкладки слева, окошко предпросмотра справа */
+#settings .card:has(.settings-body) { max-width: 760px; }
+.settings-body { display: flex; gap: 14px; align-items: flex-start; }
+.settings-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.preview-col { display: none; flex: none; width: 280px; flex-direction: column; gap: 6px; }
+.settings-body[data-tab="graphics"] .preview-col { display: flex; }
+#preview { width: 100%; aspect-ratio: 1; border-radius: 12px; background: #0b0e14; border: 1px solid #ffffff22; }
+#preview-col small { color: #9aa3b5; font-size: 12px; line-height: 1.35; }
+.seg.wrap { flex-wrap: wrap; }
+.seg.wrap button { flex: 1 1 30%; }
+@media (max-width: 760px) {
+  .settings-body { flex-direction: column; }
+  .settings-body[data-tab="graphics"] .preview-col { order: -1; width: 100%; flex-direction: row; align-items: center; }
+  #preview { width: 150px; flex: none; }
+}
+
+/* приказы и оружие прячутся за вкладками, чтобы не занимать экран */
+.order-tabs { display: flex; gap: 4px; }
+.tab-btn { flex: 1; min-width: 0; min-height: 34px; display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 13px; }
+.tab-btn small { font-size: 11px; opacity: .6; }
+.tab-btn.active { background: #5c4c17; border-color: #ffe23d; }
+.ally-toggle { margin-top: 4px; min-height: 30px; font-size: 12px; }
+.ally-toggle.active { background: #1d4a7a; border-color: #3fa9ff; }
+
+/* обучение: поверх меню, по центру */
+#tutorial { position: fixed; inset: 0; z-index: 12; display: flex; align-items: center; justify-content: center; padding: 16px; background: #0b0e14c8; visibility: hidden; opacity: 0; transition: opacity .25s, visibility .25s; }
+#tutorial.open { visibility: visible; opacity: 1; }
+.tut-card { width: 100%; max-width: 620px; max-height: 100%; gap: 10px; padding: 24px; }
+.tut-card small { color: #ffd24a; font-size: 12px; letter-spacing: .04em; }
+.tut-card h2 { font-size: 24px; }
+.tut-body p { margin: 0 0 10px; line-height: 1.5; font-size: 15px; color: #e8ecf5; }
+.tut-body b { color: #ffe23d; }
+.tut-dots { display: flex; gap: 6px; flex-wrap: wrap; }
+.tut-dots i { width: 8px; height: 8px; border-radius: 50%; background: #ffffff2a; }
+.tut-dots i.done { background: #ffd24a80; }
+.tut-dots i.on { background: #ffe23d; box-shadow: 0 0 6px #ffe23d; }
+.tut-actions { display: flex; gap: 8px; }
+.tut-actions button { flex: 1; min-height: 42px; }
+.tut-actions #tut-prev:disabled { opacity: .4; }
+@media (max-width: 760px) {
+  .tut-card { padding: 14px; gap: 6px; }
+  .tut-card h2 { font-size: 18px; }
+  .tut-body p { font-size: 13px; margin-bottom: 6px; }
+}
