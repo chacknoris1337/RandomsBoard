@@ -184,6 +184,11 @@ function paint() {
   root.querySelector<HTMLElement>('.tut-card')!.scrollTop = 0;
 }
 
+function setMin(on: boolean) {
+  el('tutorial').querySelector<HTMLElement>('.tut-card')!.classList.toggle('min', on);
+  el('tut-min').textContent = on ? '▴' : '▾';
+}
+
 function gate(ok: boolean) {
   if (ok === lastOk) return;
   lastOk = ok;
@@ -231,6 +236,10 @@ export function openTutorial(h: TrainingHooks) {
   el('tut-prev').onclick = () => { step = Math.max(0, step - 1); paint(); };
   el('tut-next').onclick = () => (step === STEPS.length - 1 ? finish() : (step++, paint()));
   el('tut-skip').onclick = finish;
+  // на узком экране карточка свёрнута, чтобы не закрывать поле
+  const narrow = window.matchMedia('(max-width: 760px)').matches;
+  setMin(narrow);
+  el('tut-min').onclick = () => setMin(!el('tutorial').querySelector('.tut-card')!.classList.contains('min'));
   paint();
   root.classList.add('open');
   h.begin();

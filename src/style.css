@@ -317,3 +317,20 @@ button:active:not(:disabled) { transform: scale(.95); }
 #tutorial.train .tut-body p { font-size: 13px; margin-bottom: 6px; }
 .tut-task { font-size: 14px; color: #ffd24a; font-weight: 600; min-height: 1.2em; }
 .tut-task.ok { color: #6fe38a; }
+
+/* полигон: карточка не должна закрывать поле — ограничена по высоте и сворачивается */
+#tutorial.train .tut-card { max-height: 46vh; overflow-y: auto; }
+#tutorial.train .tut-card.min { max-height: none; overflow: visible; }
+.tut-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.tut-min { min-width: 34px; min-height: 30px; padding: 2px 8px; font-size: 14px; background: #2a3344d0; }
+.tut-card.min > .tut-body, .tut-card.min > .tut-dots, .tut-card.min #tut-prev, .tut-card.min #tut-skip { display: none; }
+.tut-card.min h2 { font-size: 15px; }
+.tut-card.min .tut-task { display: block; }
+.tut-card.min .tut-actions { justify-content: flex-end; }
+.tut-card.min > .tut-head { margin-bottom: 0; }
+@media (max-width: 760px) {
+  #tutorial.train { padding-top: 56px; }
+  #tutorial.train .tut-card { max-width: calc(100% - 20px); max-height: 38vh; padding: 10px 12px; }
+  #tutorial.train .tut-card h2 { font-size: 16px; }
+  #tutorial.train .tut-body p { font-size: 12px; }
+}
