@@ -311,8 +311,8 @@ button:active:not(:disabled) { transform: scale(.95); }
 }
 
 /* полигон: карточка сверху, поле под ней доступно для кликов */
-#tutorial.train { background: none; align-items: flex-start; justify-content: flex-end; padding: 72px 14px 0; pointer-events: none; }
-#tutorial.train .tut-card { pointer-events: auto; max-width: 380px; padding: 14px 16px; background: #1a202cf2; box-shadow: 0 8px 30px #0008; }
+#tutorial.train { background: none; align-items: flex-start; justify-content: center; padding: 64px 10px 0; pointer-events: none; }
+#tutorial.train .tut-card { pointer-events: auto; width: min(360px, 100%); max-width: 360px; padding: 12px 14px; background: #1a202cf2; box-shadow: 0 8px 30px #0008; }
 #tutorial.train .tut-card h2 { font-size: 18px; }
 #tutorial.train .tut-body p { font-size: 13px; margin-bottom: 6px; }
 .tut-task { font-size: 14px; color: #ffd24a; font-weight: 600; min-height: 1.2em; }
@@ -328,9 +328,11 @@ button:active:not(:disabled) { transform: scale(.95); }
 .tut-card.min .tut-task { display: block; }
 .tut-card.min .tut-actions { justify-content: flex-end; }
 .tut-card.min > .tut-head { margin-bottom: 0; }
-@media (max-width: 760px) {
+/* телефон в любой ориентации: карточка маленькая и сверху, поле видно */
+@media (max-width: 760px), (pointer: coarse) {
   #tutorial.train { padding-top: 56px; }
-  #tutorial.train .tut-card { max-width: calc(100% - 20px); max-height: 38vh; padding: 10px 12px; }
-  #tutorial.train .tut-card h2 { font-size: 16px; }
-  #tutorial.train .tut-body p { font-size: 12px; }
+  #tutorial.train .tut-card { width: min(320px, calc(100% - 20px)); max-width: none; max-height: 30vh; padding: 8px 10px; gap: 6px; }
+  #tutorial.train .tut-card h2 { font-size: 15px; }
+  #tutorial.train .tut-body p { font-size: 12px; margin-bottom: 4px; }
+  #tutorial.train .tut-card .tut-task { font-size: 12px; }
 }
