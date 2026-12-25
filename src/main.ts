@@ -23,7 +23,7 @@ let paused = false;
 /** начало раунда: мир ждёт, пока игрок выберет фигуру */
 let startHold = false;
 /** вкладки приказов и оружия: по умолчанию спрятаны */
-let ordersOpen = false, weaponsOpen = false;
+let ordersOpen = true, weaponsOpen = false;
 /** выдать оружие союзнику вместо своей фигуры; и само оружие, которое ждёт фигуру */
 let allyArm = false;
 let armWish: WeaponId | null = null;

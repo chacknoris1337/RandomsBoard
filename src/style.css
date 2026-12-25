@@ -1,3 +1,4 @@
+[hidden] { display: none !important; }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 body { display: flex; height: 100vh; height: 100dvh; overflow: hidden; background: #121722; color: #ece9e0; font: 14px/1.45 system-ui, sans-serif; user-select: none; }
 #hud { width: 300px; flex: none; overflow-y: auto; padding: 14px; background: #1a202c; border-right: 1px solid #ffffff14; display: flex; flex-direction: column; gap: 10px; }
@@ -139,17 +140,17 @@ body:not(.touch) #touch, body.menu #touch { display: none; }
   body:not(.menu) #orders { align-self: center; width: calc(100% - 300px - env(safe-area-inset-left) - env(safe-area-inset-right)); background: none; padding: 0 0 calc(4px + env(safe-area-inset-bottom)); max-height: 60%; }
   .panel { background: #1a202cd9; padding: 2px; }
   .panel-head { display: none; }
-  .ability { min-height: 56px; font-size: 11px; background-color: #2a3344e8; }
-  .ability > span { font-size: 25px; }
-  .ability em { font-size: 14px; line-height: 1.15; }
+  .ability { min-height: 44px; font-size: 10px; background-color: #2a3344e8; }
+  .ability > span { font-size: 19px; }
+  .ability em { font-size: 11px; line-height: 1.15; }
   .ability b { line-height: 1.15; }
-  #weapon-items .ability { min-height: 48px; flex-direction: row; gap: 5px; font-size: 13px; }
+  #weapon-items .ability { min-height: 36px; flex-direction: row; gap: 4px; font-size: 11px; }
   #weapon-items .ability b { display: none; }
   body.touch #touch { bottom: calc(10px + env(safe-area-inset-bottom)); padding: 0 calc(10px + env(safe-area-inset-right)) 0 calc(10px + env(safe-area-inset-left)); }
-  .joy { width: 132px; height: 132px; margin-top: -132px; }
-  .joy i { left: 39px; top: 39px; width: 50px; height: 50px; font-size: 26px; }
+  .joy { width: 110px; height: 110px; margin-top: -110px; }
+  .joy i { left: 32px; top: 32px; width: 42px; height: 42px; font-size: 21px; }
   body.touch #ammo { right: calc(14px + env(safe-area-inset-right)); bottom: calc(148px + env(safe-area-inset-bottom)); padding: 4px 8px 9px; }
-  #ammo b { font-size: 24px; }
+  #ammo b { font-size: 18px; }
   #banner { top: 108px; font-size: 24px; }
 }
 
@@ -201,27 +202,27 @@ body:not(.touch) #touch, body.menu #touch { display: none; }
 /* телефон вертикально: интерфейс в две тонкие полосы, поле остаётся видно */
 @media (max-width: 760px) and (orientation: portrait) {
   body:not(.menu) #top { padding: calc(2px + env(safe-area-inset-top)) 8px 2px; gap: 0 8px; }
-  .money b { font-size: 17px; }
-  .money span { font-size: 9px; }
-  .king { font-size: 10px; }
-  .king div { height: 5px; }
-  .zones { font-size: 10px; }
+  .money b { font-size: 22px; }
+  .money span { font-size: 11px; }
+  .king { font-size: 12px; }
+  .king div { height: 7px; }
+  .zones { font-size: 12px; }
   body:not(.menu) #tools { gap: 3px; }
-  #tools button { min-width: 34px; min-height: 30px; padding: 2px 6px; }
+  #tools button { min-width: 44px; min-height: 40px; padding: 4px 8px; font-size: 18px; }
   /* подсказка — одна строка: что под управлением и кнопка */
-  body:not(.menu) #status { max-width: calc(100% - 12px); padding: 3px 6px; font-size: 10px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  body:not(.menu) #status { max-width: calc(100% - 12px); padding: 3px 6px; font-size: 13px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   #status br, #status .how { display: none; }
-  #status button { margin: 0; padding: 4px 9px; font-size: 11px; }
+  #status button { margin: 0; padding: 6px 12px; font-size: 13px; }
   body:not(.menu) #orders { padding: 3px 4px calc(3px + env(safe-area-inset-bottom)); gap: 3px; }
   .panel { padding: 0; border: 0; background: none; }
   .panel-head { display: none; }
-  .ability { min-height: 40px; gap: 0; padding: 2px 1px 3px; font-size: 9px; border-radius: 6px; }
-  .ability > span { font-size: 15px; }
+  .ability { min-height: 54px; gap: 1px; padding: 3px 2px 4px; font-size: 11px; border-radius: 8px; }
+  .ability > span { font-size: 22px; }
   .ability em { line-height: 1.1; }
-  #weapon-items .ability { flex-direction: row; gap: 4px; min-height: 30px; font-size: 11px; }
+  #weapon-items .ability { flex-direction: row; gap: 5px; min-height: 42px; font-size: 13px; }
   #weapon-items .ability b { display: none; }
-  .joy { width: 96px; height: 96px; margin-top: -96px; }
-  .joy i { left: 27px; top: 27px; width: 38px; height: 38px; font-size: 19px; }
+  .joy { width: 124px; height: 124px; margin-top: -124px; }
+  .joy i { left: 37px; top: 37px; width: 50px; height: 50px; font-size: 25px; }
   .joy small { display: none; }
   body.touch #ammo { bottom: calc(var(--dock, 16px) + 100px); min-width: 80px; padding: 2px 8px 6px; }
   #ammo b { font-size: 15px; }
