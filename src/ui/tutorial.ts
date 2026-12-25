@@ -237,8 +237,8 @@ export function openTutorial(h: TrainingHooks) {
   el('tut-next').onclick = () => (step === STEPS.length - 1 ? finish() : (step++, paint()));
   el('tut-skip').onclick = finish;
   // на узком экране карточка свёрнута, чтобы не закрывать поле
-  const narrow = window.matchMedia('(max-width: 760px), (pointer: coarse)').matches;
-  setMin(narrow);
+  // текст виден сразу; свернуть можно кнопкой ▾
+  setMin(false);
   el('tut-min').onclick = () => setMin(!el('tutorial').querySelector('.tut-card')!.classList.contains('min'));
   paint();
   root.classList.add('open');
