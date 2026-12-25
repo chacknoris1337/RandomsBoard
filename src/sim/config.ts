@@ -57,7 +57,7 @@ export type AbilityId = 'control' | 'mine' | 'reserve' | 'drone' | 'tent' | 'aa'
 export interface AbilityDef { id: AbilityId; name: string; icon: string; cost: number; cooldown: number; desc: string; radio?: boolean }
 
 export const ABILITIES: AbilityDef[] = [
-  { id: 'control', name: 'Самоуправление', icon: '🎮', cost: 30, cooldown: 0, desc: 'Берёте под управление фигуру, танк или истребитель. Фигуре можно выдать оружие' },
+  { id: 'control', name: 'Реинкарнация', icon: '🎮', cost: 90, cooldown: 0, desc: 'Пересаживает на любую фигуру, даже вражескую: она на 10 с станет вашей (скрытое нападение). Можно сесть и на свой танк или истребитель' },
   { id: 'mine', name: 'Мина', icon: '💣', cost: 80, cooldown: 3, desc: 'На своей половине. Взрывает и своих' },
   { id: 'reserve', name: 'Резерв', icon: '🚑', cost: 80, cooldown: 12, desc: 'Возвращает в строй самую ценную из павших фигур' },
   { id: 'drone', name: 'Дрон', icon: '🛸', cost: 110, cooldown: 12, desc: 'Летит над камнями по вашей команде и взрывается среди врагов' },
@@ -78,6 +78,10 @@ export const WEAPONS: Record<WeaponId, { name: string; icon: string; cost: numbe
   grenade: { name: 'Граната', icon: '🧆', cost: 50, ammo: 1, desc: 'Один бросок, взрыв через 2 с' },
   rocket: { name: 'Ракетница', icon: '🚀', cost: 160, ammo: 4, desc: 'Ракета взрывается при ударе и задевает соседей' },
 };
+/** скрытое нападение: вражеская фигура служит вам столько секунд, потом гибнет */
+export const HIDDEN = { life: 10 };
+/** шанс, что фигура под управлением получит оружие (ружьё, автомат или гранату) */
+export const ARM = { chance: 0.15, weapons: ['rifle', 'gun', 'grenade'] as WeaponId[] };
 export const ability = (id: AbilityId) => ABILITIES.find((a) => a.id === id)!;
 
 export const RIFLE = { rate: 0.9, speed: 45, range: 18, damage: 34 };

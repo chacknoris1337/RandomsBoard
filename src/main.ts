@@ -2,7 +2,7 @@ import './style.css';
 import { Overlay, TOUCH, View } from './render/view';
 import { MapId, mapAllowed, MAPS } from './sim/maps';
 import { Graphics, loadGraphics, PRESETS, saveGraphics } from './ui/settings';
-import { ABILITIES, ability, AbilityDef, AbilityId, DOMINATION, FIGHTER, FLAME, GRENADE, GUN, ModeId, MODES, PIECES, RIFLE, ROCKET, Side, SIZE, TANK, WeaponId, WEAPONS } from './sim/config';
+import { ABILITIES, ability, AbilityDef, AbilityId, DOMINATION, FIGHTER, FLAME, GRENADE, GUN, HIDDEN, ModeId, MODES, PIECES, RIFLE, ROCKET, Side, SIZE, TANK, WeaponId, WEAPONS } from './sim/config';
 import { Bot, DIFFICULTIES, Difficulty } from './sim/bot';
 import { loadSkill, saveSkill, skillName } from './ui/skill';
 import { GameEvent, World } from './sim/world';
@@ -18,6 +18,8 @@ let map: MapId = 'random';
 let mode: ModeId = 'classic';
 let running = false;
 let paused = false;
+/** начало раунда: мир ждёт, пока игрок выберет фигуру */
+let startHold = false;
 /** способность, для которой ждём клик по доске */
 let pending: AbilityId | null = null;
 let pointer = { x: 0, y: 0 };
@@ -72,7 +74,7 @@ const main = ABILITIES.filter((a) => !a.radio);
 const calls = ABILITIES.filter((a) => a.radio);
 const buttons = new Map<AbilityId, HTMLButtonElement>();
 for (const [i, a] of main.entries())
-  buttons.set(a.id, makeButton('abilities', a.icon, String(i + 1), a.id === 'control' ? 'Само\u00adуправление' : a.name, String(a.cost), a.desc, () => choose(a.id)));
+  buttons.set(a.id, makeButton('abilities', a.icon, String(i + 1), a.name, String(a.cost), a.desc, () => choose(a.id)));
 const radioButton = makeButton('abilities', '📻', String(main.length + 1), 'Рация', 'вызов', 'Вызвать самолёт или танк', toggleRadio);
 for (const [i, a] of calls.entries()) buttons.set(a.id, makeButton('radio-items', a.icon, String(i + 1), a.name, String(a.cost), a.desc, () => choose(a.id)));
 
@@ -103,17 +105,20 @@ const isBuilding = (id: AbilityId | null) => id === 'tent' || id === 'aa';
 const needsCell = (id: AbilityId) => id === 'mine' || isBuilding(id) || id === 'bomb' || id === 'carpet';
 
 function why(a: AbilityDef) {
-  if (world.points[0] < a.cost) return `Нужно ${a.cost} очков`;
+  if (a.id === 'control' && world.pickLocked) return 'Ждите, пока вашу фигуру вернут в строй';
+  if (a.id !== 'control' && world.points[0] < a.cost) return `Нужно ${a.cost} очков`;
   if (a.id === 'reserve' && !world.nextRevive(0)) return 'Пока некого возрождать';
   return 'Пока недоступно';
 }
 
 function choose(id: AbilityId) {
   if (!running || paused || world.over) return;
+  // в начале раунда выбор фигуры обязателен
+  if (startHold && id === 'control') return;
   if (pending === id) return void (pending = null);
   // повторное нажатие на дрон — взрыв
   if (id === 'drone' && world.drone(0)) return void world.detonateDrone(0);
-  if (!world.canUse(0, id)) return say(why(ability(id)));
+  if (id === 'control' ? !world.canPick(0) : !world.canUse(0, id)) return say(why(ability(id)));
   if (needsCell(id) || id === 'control') {
     pending = id;
     if (id === 'control') firstPick();
@@ -145,6 +150,29 @@ function ownPieceAt(x: number, y: number) {
   return world.army(0).map((q) => [q, Math.hypot(q.c - p.c, q.r - p.r)] as const).filter(([, d]) => d < 1.2).sort((a, b) => a[1] - b[1])[0]?.[0];
 }
 
+/** фигура, на которую нажали при выборе: своя или вражеская (для реинкарнации) */
+function pickAt(x: number, y: number) {
+  const list = world.pickable(0);
+  const direct = world.piece(view.pieceAt(x, y) ?? -1);
+  if (direct && list.includes(direct)) return direct;
+  const p = view.point(x, y);
+  if (!p) return;
+  return list.map((q) => [q, Math.hypot(q.c - p.c, q.r - p.r)] as const).filter(([, d]) => d < 1.2).sort((a, b) => a[1] - b[1])[0]?.[0];
+}
+
+/** сесть на фигуру; вражескую — скрытое нападение */
+function pickPiece(id: number) {
+  const p = world.piece(id);
+  if (!p) return;
+  const name = PIECES[p.type].name.toLowerCase(), foreign = p.side === 1;
+  if (!world.takeControl(0, id)) return say(world.pickLocked ? 'Ждите, пока вашу фигуру вернут в строй' : `Реинкарнация стоит ${ability('control').cost} очков`);
+  pending = null;
+  if (foreign) {
+    banner('Скрытое нападение!');
+    say(`🎭 Вы в облике: ${name} бота, ${HIDDEN.life} с`);
+  } else say(`Вы управляете: ${name}`);
+}
+
 function tryMove(x: number, y: number) {
   const moves = world.manualMoves(0);
   // клик по фигуре-цели засчитываем как клик по её клетке
@@ -158,13 +186,9 @@ function click(x: number, y: number, touch = false) {
     if (pending === 'control') {
       const ride = view.vehicleAt(world, x, y);
       if (ride !== undefined) return takeRide(ride);
-      const p = ownPieceAt(x, y);
-      if (!p) return say('Кликните по своей фигуре или технике');
-      if (world.takeControl(0, p.id)) {
-        say(`Вы управляете: ${PIECES[p.type].name.toLowerCase()}`);
-        pending = null;
-      }
-      return;
+      const p = pickAt(x, y);
+      if (!p) return say('Кликните по фигуре или технике, на которую хотите сесть');
+      return pickPiece(p.id);
     }
     const cell = cellAt(x, y);
     if (!cell) return;
@@ -266,7 +290,7 @@ joystick('stick', () => {}, (v) => (stick = v), dropStick);
 const AIM_DEAD = 0.3;
 joystick('aim', () => {
   if (world.drone(0)) return void world.detonateDrone(0);
-  if (!armed()) say('Сначала «Самоуправление» → фигура с оружием, танк или самолёт');
+  if (!armed()) say('Сначала «Реинкарнация» (клавиша 1) → фигура с оружием, танк или самолёт');
   else aimStick = { x: 0, y: 0 };
 }, (v) => { if (aimStick) aimStick = v; }, (v) => {
   // граната летит, когда отпустили; короткое нажатие — выстрел по ближайшему
@@ -334,7 +358,7 @@ function autoAim() {
 
 /** целимся мышью, только пока ею пользуются; клавиши стрельбы отбирают прицел */
 let mouseAim = false;
-/** фигура, отмеченная клавишами при выборе «Самоуправления» */
+/** фигура, отмеченная клавишами при выборе фигуры */
 let pick = 0;
 /** ход по нажатию чуть ждёт вторую клавишу, чтобы диагональ не начиналась с прямого шага */
 const CHORD = 70;
@@ -386,8 +410,9 @@ function arrowStick(now: number): { x: number; y: number } | null {
 
 /** всё, что можно взять под управление */
 const pickable = () => [
-  ...world.army(0).map((p) => ({ id: p.id, c: p.c, r: p.r })),
-  ...world.vehicles(0).map((v) => ({ id: v.id, c: v.x, r: v.y })),
+  ...world.pickable(0).map((p) => ({ id: p.id, c: p.c, r: p.r })),
+  // технику берут только за плату
+  ...(world.canUse(0, 'control') ? world.vehicles(0) : []).map((v) => ({ id: v.id, c: v.x, r: v.y })),
 ];
 
 /** сначала отмечаем ту, что ближе всех к врагу */
@@ -414,11 +439,7 @@ function movePick(right: number, ahead: number) {
 function takePick() {
   if (!pickable().some((p) => p.id === pick)) return firstPick();
   if (world.vehicles(0).some((v) => v.id === pick)) return takeRide(pick);
-  const p = world.piece(pick)!;
-  if (world.takeControl(0, p.id)) {
-    say(`Вы управляете: ${PIECES[p.type].name.toLowerCase()}`);
-    pending = null;
-  }
+  pickPiece(pick);
 }
 
 const KEY_DIRS: Record<string, [number, number]> = {
@@ -661,6 +682,7 @@ function stepDemo() {
 
 function showMenu() {
   running = false;
+  startHold = false;
   pending = null;
   $('modal').classList.remove('open');
   $('banner').classList.remove('show');
@@ -687,6 +709,11 @@ function start() {
   tapFire = 0;
   paused = false;
   running = true;
+  // раунд ждёт, пока игрок выберет фигуру
+  startHold = true;
+  world.openPick(0);
+  pending = 'control';
+  firstPick();
   acc = 0;
   log.length = 0;
   bannerTimer = 0;
@@ -840,8 +867,19 @@ function onEvent(e: GameEvent) {
       if (!e.side && a.radio) banner(`📻 Приём! ${a.name} — выполняю`);
       // мины бота — секрет, об остальном предупреждаем
       if (e.side && e.id !== 'mine' && e.id !== 'control') banner(`Бот: ${a.name}!`);
+      if (e.side && e.id === 'control') banner('Бот пересаживается!');
       break;
     }
+    case 'pickopen':
+      // своя фигура вернулась в строй или погибла скрытая — выбираем заново
+      if (e.side === 0 && !world.control[0]) {
+        pending = 'control';
+        firstPick();
+        radioOpen = false;
+        banner('Выберите фигуру');
+        say('Фигура готова: выберите, за кого играть');
+      }
+      break;
     case 'over':
       bot.matchEnded(e.winner);
       if (bot.adaptive) saveSkill(bot.skill);
@@ -856,6 +894,8 @@ const clock = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60))
 let statusHtml = '';
 
 function hud() {
+  // уже сидим на фигуре — меню выбора не нужно
+  if (pending === 'control' && world.control[0]) pending = null;
   $('points').textContent = String(Math.floor(world.points[0]));
   $('botpoints').textContent = String(Math.floor(world.points[1]));
   $('kings').innerHTML = mode === 'domination' ? ([0, 1] as Side[]).map((s) =>
@@ -872,8 +912,9 @@ function hud() {
   };
   for (const a of ABILITIES) {
     const b = buttons.get(a.id)!, cd = world.cooldowns[0][a.id] ?? 0;
-    paint(b, a.cost, world.canUse(0, a.id), pending === a.id);
-    b.querySelector('em')!.textContent = cd ? `⏳${Math.ceil(cd)}` : String(a.cost);
+    const free = a.id === 'control' && world.freePick[0];
+    paint(b, a.cost, a.id === 'control' ? world.canPick(0) : world.canUse(0, a.id), pending === a.id);
+    b.querySelector('em')!.textContent = cd ? `⏳${Math.ceil(cd)}` : free ? 'бесплатно' : String(a.cost);
     if (a.id === 'drone') {
       const flying = !!world.drone(0);
       b.querySelector('s')!.textContent = flying ? 'Взорвать!' : a.name;
@@ -921,10 +962,14 @@ function hud() {
   if (drone && !pending) {
     text = `🛸 Дрон: ещё ${Math.ceil(drone.left)} с<br>${touchUI ? 'джойстик или тап — лететь' : 'WASD/стрелки или клик — лететь'}<br><button id="boom">💥 Взорвать</button>`;
   } else if (pending) {
-    text = pending === 'control' ? (touchUI ? 'Выберите свою фигуру или технику' : 'WASD/стрелки — выбрать, пробел или Enter — взять (или клик)') : pending === 'mine' || isBuilding(pending) ? 'Выберите пустую клетку своей половины' : 'Выберите точку удара';
+    const free = world.freePick[0];
+    const how = touchUI ? 'нажмите на фигуру' : 'WASD/стрелки — выбрать, пробел или Enter — взять (или клик)';
+    text = pending === 'control'
+      ? (free ? `Выберите фигуру — она будет вашей. ${how}` : `Реинкарнация: своя фигура или вражеская (та станет вашей на ${HIDDEN.life} с). ${how}`)
+      : pending === 'mine' || isBuilding(pending) ? 'Выберите пустую клетку своей половины' : 'Выберите точку удара';
     // истребитель трудно поймать пальцем — есть и кнопки
-    const rides = pending === 'control' ? world.vehicles(0) : [];
-    text += '<br>' + rides.map((r) => `<button data-ride="${r.id}">${RIDE_NAMES[r.kind]}</button> `).join('') + '<button id="cancel">Отмена</button>';
+    const rides = pending === 'control' && world.canUse(0, 'control') ? world.vehicles(0) : [];
+    text += '<br>' + rides.map((r) => `<button data-ride="${r.id}">${RIDE_NAMES[r.kind]}</button> `).join('') + (startHold ? '' : '<button id="cancel">Отмена</button>');
   } else if (ctl?.vehicle && world.vehicle(0)) {
     const ride = world.vehicle(0)!;
     const hp = Math.max(0, Math.ceil((ride.hp / ('kind' in ride ? FIGHTER.hp : TANK.hp)) * 100));
@@ -937,10 +982,14 @@ function hud() {
       ? (ctl.weapon ? 'Левый джойстик — ход, правый — огонь' : 'Джойстик или тап — ход')
       : (ctl.weapon ? 'WASD — ход, стрелки — огонь, пробел — по ближайшему (или мышь)' : 'WASD или клик по зелёной клетке — ход');
     const empty = ctl.weapon && ctl.ammo <= 0 ? '<br><b>Нет патронов — ищите жёлтый ящик!</b>' : '';
-    text = `<b>🎮 ${PIECES[p.type].name}</b><em class="how"><br>${how}</em>${empty}<br><button id="release">Отпустить${touchUI ? '' : ' (X)'}</button>`;
+    const masked = p.masked ? `<br>🎭 Скрытое нападение: ещё ${Math.ceil(p.masked.left)} с` : '';
+    const armed = ctl.weapon ? `<br>${WEAPONS[ctl.weapon].icon} ${WEAPONS[ctl.weapon].name}` : '';
+    text = `<b>🎮 ${PIECES[p.type].name}</b>${masked}${armed}<em class="how"><br>${how}</em>${empty}<br><button id="release">Отпустить${touchUI ? '' : ' (X)'}</button>`;
   } else text = `⏱ ${clock(world.time)} из ${clock(world.rules.timeLimit)}<br>Фигуры: вы ${world.army(0).length} · бот ${world.army(1).length}`;
   const next = world.respawn(0);
   if (next && !pending) text += `<br>🔄 ${PIECES[next.type].name} вернётся через ${Math.ceil(next.left)} с`;
+  if (!ctl && !pending && world.pickLocked) text += '<br>⏳ Ваша фигура погибла — ждите, пока её вернут в строй';
+  else if (!ctl && !pending && world.freePick[0]) text += '<br>🎯 Выберите фигуру (клавиша 1)';
   if (text !== statusHtml) {
     $('status').innerHTML = statusHtml = text;
     const release = document.getElementById('release');
@@ -954,7 +1003,7 @@ function hud() {
 }
 
 function overlay(): Overlay {
-  const o: Overlay = { moves: world.manualMoves(0), selected: world.control[0]?.id, pickOwn: pending === 'control' };
+  const o: Overlay = { moves: world.manualMoves(0), selected: world.control[0]?.id, picks: pending === 'control' ? world.pickable(0) : [] };
   const ctl = world.control[0];
   const ride = world.vehicle(0);
   if (ride) o.ride = ride;
@@ -991,7 +1040,7 @@ view.renderer.setAnimationLoop((now) => {
       for (const e of world.events.splice(0)) view.handle(e, world);
     }
     if (world.over && (demoOverFor += dt) > 3) newDemo();
-    view.update(world, { moves: [], pickOwn: false }, dt * 2);
+    view.update(world, { moves: [], picks: [] }, dt * 2);
     return;
   }
   const a = wasd(), b = arrows();
@@ -1037,7 +1086,8 @@ view.renderer.setAnimationLoop((now) => {
     }
   }
   // после конца партии или на паузе мир стоит
-  if (running && !paused) {
+  if (startHold && world.control[0]) startHold = false;
+  if (running && !paused && !startHold) {
     acc += dt;
     for (; acc >= STEP; acc -= STEP) {
       bot.update(STEP);

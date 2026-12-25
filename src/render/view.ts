@@ -23,7 +23,8 @@ export interface Overlay {
   moves: Move[];
   selected?: number;
   cursor?: { c: number; r: number; kind: 'cell' | 'aa' | 'bomb' | 'carpet' | 'grenade'; ok: boolean };
-  pickOwn: boolean;
+  /** фигуры, на которые можно сесть: свои отмечаем жёлтым, вражеские — красным */
+  picks?: { side: number; c: number; r: number }[];
   /** где отметить управляемую технику */
   ride?: { x: number; y: number };
   /** линия прицела от управляемой фигуры (сенсорный экран) */
@@ -56,6 +57,7 @@ export class View {
   private tracers: THREE.InstancedMesh;
   private moveMarks: THREE.Mesh[] = [];
   private ownMarks: THREE.Mesh[] = [];
+  private foeMarks: THREE.Mesh[] = [];
   private checkMarks: THREE.Mesh[];
   private selRing: THREE.Mesh;
   private cursor = new THREE.Group();
@@ -775,7 +777,8 @@ export class View {
   private syncOverlay(world: World, o: Overlay) {
     this.syncAim(o.aim);
     this.marks(this.moveMarks, o.moves, '#35e07a');
-    this.marks(this.ownMarks, o.pickOwn ? world.army(0) : [], '#ffe23d');
+    this.marks(this.ownMarks, (o.picks ?? []).filter((p) => p.side === 0), '#ffe23d');
+    this.marks(this.foeMarks, (o.picks ?? []).filter((p) => p.side === 1), '#ff5340');
     const sel = o.selected !== undefined ? this.pieces.get(o.selected) : undefined;
     this.selRing.visible = !!sel || !!o.ride;
     if (o.ride) {

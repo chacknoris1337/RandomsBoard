@@ -3,7 +3,7 @@ import { MapId, mapAllowed, MAPS } from '../src/sim/maps';
 import assert from 'node:assert/strict';
 import { World } from '../src/sim/world';
 import { Bot, Difficulty, MAX_SKILL, MIN_SKILL, START_SKILL } from '../src/sim/bot';
-import { ability, DOMINATION, FIGHTER, TENT, KING_HIT, POINTS, RAM, WEAPONS, PIECES, SIZE } from '../src/sim/config';
+import { ability, ARM, DOMINATION, FIGHTER, TENT, KING_HIT, POINTS, RAM, WEAPONS, PIECES, SIZE } from '../src/sim/config';
 import { idx, movesOf } from '../src/sim/moves';
 import { distField } from '../src/sim/path';
 
@@ -479,6 +479,70 @@ for (const mode of ['classic', 'sapper', 'domination'] as const) {
 }
 
 // бот против бота
+{ // свободный выбор в начале раунда: своя фигура, не король и не солдат
+  const w = empty(true); kings(w);
+  const me = put(w, 'n', 0, 10, 10), soldier = put(w, 's', 0, 12, 10), foe = put(w, 'q', 1, 20, 20);
+  w.points[0] = 0;
+  w.openPick(0);
+  assert.ok(w.canPick(0), 'в начале раунда выбор бесплатный');
+  const list = w.pickable(0);
+  assert.ok(list.includes(me) && !list.includes(soldier) && !list.includes(foe), 'при свободном выборе — только свои не-солдаты');
+  assert.ok(!w.takeControl(0, soldier.id), 'солдата бесплатно не берут');
+  assert.ok(w.takeControl(0, me.id), 'свою фигуру берут бесплатно');
+  assert.equal(w.points[0], 0, 'очки не списаны');
+  assert.ok(!w.freePick[0], 'свободный выбор использован');
+  w.release(0);
+  assert.ok(!w.canPick(0), 'без очков и без свободного выбора не сесть');
+}
+{ // после гибели своей фигуры ждём её возрождения
+  const w = empty(true); kings(w);
+  const me = put(w, 'n', 0, 10, 10);
+  w.points[0] = 1000;
+  assert.ok(w.takeControl(0, me.id));
+  w.damage(me, 1e9);
+  assert.equal(w.control[0], null, 'управление снято');
+  assert.ok(w.pickLocked && !w.canPick(0), 'пока фигура не вернулась, выбрать нельзя');
+  assert.ok(!w.freePick[0]);
+  run(w, 4.5);
+  assert.ok(!w.pickLocked, 'фигуру вернули в строй');
+  assert.ok(w.freePick[0], 'после возрождения выбор снова открыт');
+}
+{ // реинкарнация: вражеская фигура служит 10 секунд и гибнет; потом снова свободный выбор
+  const w = empty(true); kings(w);
+  const foe = put(w, 'q', 1, 20, 20);
+  w.points[0] = 1000;
+  assert.ok(w.takeControl(0, foe.id), 'вражескую фигуру берут за очки');
+  assert.equal(w.points[0], 1000 - ability('control').cost, 'реинкарнация стоит дороже');
+  assert.equal(foe.side, 0, 'фигура стала вашей');
+  assert.ok(w.controlled(0) === foe);
+  run(w, 9.5);
+  assert.ok(foe.alive, 'ещё живёт');
+  run(w, 1);
+  assert.ok(!foe.alive, 'через 10 секунд погибает');
+  assert.ok(w.fallen[1].includes(foe.born), 'павшей стала у хозяина');
+  assert.ok(!w.fallen[0].includes(foe.born), 'у вас её не воскрешают');
+  assert.ok(!w.pickLocked, 'скрытая гибель не блокирует выбор');
+  assert.ok(w.freePick[0], 'выбираете свою фигуру бесплатно');
+}
+{ // вражескую фигуру, пока служит, бот не может взять назад своим управлением
+  const w = empty(true); kings(w);
+  const foe = put(w, 'b', 1, 20, 20);
+  w.points[1] = 1000;
+  assert.ok(w.takeControl(1, foe.id), 'бот берёт свою фигуру');
+  w.points[0] = 1000;
+  assert.ok(w.takeControl(0, foe.id), 'игрок пересаживается на неё');
+  assert.equal(w.control[1], null, 'у бота управление сняли');
+}
+{ // иногда фигура приходит с оружием
+  const lucky = new World(() => 0, false), unlucky = new World(() => 0.99, false);
+  for (const [w, weapon] of [[lucky, ARM.weapons[0]], [unlucky, null]] as const) {
+    kings(w);
+    const me = put(w, 'n', 0, 10, 10);
+    w.points[0] = 1000;
+    w.takeControl(0, me.id);
+    assert.equal(w.control[0]!.weapon, weapon, 'шанс оружия у фигуры');
+  }
+}
 const used = new Set<string>();
 const durations: number[] = [];
 { // крайние уровни: «невозможный» обыгрывает «невинного»

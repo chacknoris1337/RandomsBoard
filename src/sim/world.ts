@@ -1,6 +1,6 @@
 /** Вся игра в реальном времени без графики: update(dt) двигает мир и складывает события. */
 import {
-  ability, AbilityId, BOMB, CARPET, CRATES, GRENADE, RIFLE, ROCKET, SOLDIER, TENT, WeaponId, WEAPONS, FIGHTER, FLAME, GUN, KING_HIT, MANUAL_COOLDOWN,
+  ability, AbilityId, ARM, HIDDEN, BOMB, CARPET, CRATES, GRENADE, RIFLE, ROCKET, SOLDIER, TENT, WeaponId, WEAPONS, FIGHTER, FLAME, GUN, KING_HIT, MANUAL_COOLDOWN,
   KING_SHIELD, MINE, MOVE_TIME, AA, BOMBER_HP, DRONE, ROCKS, RESPAWN, REVIVE_SHIELD, TANK, PIECES, RAM, RUN, DOMINATION, MODES, ModeId, PAWN_ROW, SAPPER, setBoard, START_COL, PieceType, POINTS, Side, SIZE,
 } from './config';
 import { MapId, mapAllowed, MAPS } from './maps';
@@ -32,6 +32,8 @@ export interface Piece extends Unit {
   shield: number;
   /** кем и где фигура начинала — такой она вернётся из резерва */
   born: Fallen;
+  /** скрытое нападение: чей была фигура и сколько секунд ещё её держат */
+  masked?: { owner: Side; left: number };
 }
 export interface Fallen { type: PieceType; c: number; r: number }
 export interface Tank {
@@ -89,6 +91,7 @@ export type GameEvent =
   | { type: 'dronedown'; x: number; y: number; side: Side }
   | { type: 'zone'; zone: Zone; side: Side }
   | { type: 'chip'; x: number; y: number }
+  | { type: 'pickopen'; side: Side }
   | { type: 'over'; winner: Side | null };
 
 /** на маленькой доске 8×8 большие взрывы слабее расходятся, а королям нужен запас */
@@ -116,6 +119,10 @@ export class World {
   private armedCells: { c: number; r: number; side: Side; delay: number }[] = [];
   private fields = new Map<string, { at: number; field: Float32Array }>();
   control: (Control | null)[] = [null, null];
+  /** свободный выбор фигуры: в начале раунда и после возрождения, без оплаты */
+  freePick: [boolean, boolean] = [false, false];
+  /** своя фигура погибла под управлением: ждём, пока её вернут в строй */
+  private pickLock: Fallen | null = null;
   cooldowns: Partial<Record<AbilityId, number>>[] = [{}, {}];
   mines: Mine[] = [];
   bullets: Bullet[] = [];
@@ -484,12 +491,20 @@ export class World {
 
   private kill(p: Piece) {
     if (!p.alive) return;
+    // скрытая фигура погибает в войске хозяина: павшей становится у него
+    const masked = !!p.masked;
+    if (p.masked) { p.side = p.masked.owner; p.masked = undefined; }
     p.alive = false;
     p.hp = 0;
     if (this.grid[idx(p.c, p.r)] === p) this.grid[idx(p.c, p.r)] = null;
-    for (const s of [0, 1] as Side[]) if (this.control[s]?.id === p.id) this.control[s] = null;
+    let ours = false;
+    for (const s of [0, 1] as Side[]) if (this.control[s]?.id === p.id) { this.control[s] = null; ours ||= s === 0 && !masked; }
     this.emit({ type: 'death', piece: p });
     if (p.type !== 's' && (p.type !== 'k' || this.mode === 'domination')) this.fallen[p.side].push(p.born);
+    // свою фигуру под управлением ждём: выбрать другую можно, когда её вернут
+    if (ours && p.side === 0 && p.type !== 's' && p.type !== 'k') this.pickLock = p.born;
+    // скрытая фигура погибла — игрок выбирает свою бесплатно
+    if (masked) this.openPick(0);
     // в захвате точек король возрождается: побеждают очки
     if (p.type === 'k' && this.mode !== 'domination' && !this.over) {
       // если оба короля гибнут одним взрывом — ничья
@@ -602,6 +617,11 @@ export class World {
   }
 
   private updateRespawn(dt: number) {
+    // своя фигура вернулась в строй — можно выбирать заново
+    if (this.pickLock && this.pieces.some((p) => p.alive && p.born === this.pickLock)) {
+      this.pickLock = null;
+      this.openPick(0);
+    }
     for (const side of [0, 1] as Side[]) {
       const f = this.fallen[side][0];
       if (!f || (this.healing[side] += dt) < this.respawnTime(f.type)) continue;
@@ -883,21 +903,64 @@ export class World {
     this.emit({ type: 'ability', side, id });
   }
 
+  /** можно ли сейчас выбрать фигуру: свободный выбор или очки на реинкарнацию; во время ожидания возрождения — нельзя */
+  canPick(side: Side) {
+    if (this.over || (side === 0 && this.pickLock)) return false;
+    return this.freePick[side] || this.canUse(side, 'control');
+  }
+
+  get pickLocked() { return !!this.pickLock; }
+
+  /** на какие фигуры можно сесть: при свободном выборе — свои, кроме короля и солдат; при реинкарнации — любые, кроме короля */
+  pickable(side: Side): Piece[] {
+    if (!this.canPick(side)) return [];
+    const free = this.freePick[side], paid = this.canUse(side, 'control');
+    return this.pieces.filter((p) => p.alive && p.type !== 'k' && this.control[side]?.id !== p.id
+      && (p.side === side ? (free && p.type !== 's') || paid : side === 0 && paid));
+  }
+
+  /** открыть свободный выбор: начало раунда, возрождение, гибель скрытой фигуры */
+  openPick(side: Side) {
+    if (this.over || (side === 0 && this.pickLock) || this.control[side]) return;
+    this.freePick[side] = true;
+    this.emit({ type: 'pickopen', side });
+  }
+
+  /** скрытое нападение: вражеская фигура становится вашей на HIDDEN.life секунд */
+  private updateMasks(dt: number) {
+    for (const p of [...this.pieces]) {
+      if (!p.alive || !p.masked || (p.masked.left -= dt) > 0) continue;
+      this.kill(p);
+    }
+  }
+
   takeControl(side: Side, pieceId: number): boolean {
     const v = this.vehicles(side).find((v) => v.id === pieceId);
     if (v) {
-      if (this.control[side]?.id === v.id || !this.canUse(side, 'control')) return false;
+      if (this.control[side]?.id === v.id || !this.canUse(side, 'control') || (side === 0 && this.pickLock)) return false;
       this.release(side);
       this.pay(side, 'control');
+      this.freePick[side] = false;
       this.control[side] = { id: v.id, vehicle: v.kind, weapon: null, ammo: 0, trigger: false, aimC: v.x, aimR: v.y + forward(side) * 5, reload: 0, dx: 0, dy: 0 };
       return true;
     }
     const p = this.piece(pieceId);
-    if (!p || p.side !== side || this.control[side]?.id === p.id || !this.canUse(side, 'control')) return false;
+    if (!p || this.control[side]?.id === p.id || !this.canPick(side)) return false;
+    const foreign = p.side !== side;
+    // свободный выбор — только свои фигуры, кроме солдат; остальное — за реинкарнацию. Вражеские — игроку, не короля
+    const free = this.freePick[side] && !foreign && p.type !== 's';
+    if (!free && !this.canUse(side, 'control')) return false;
+    if (foreign && (side !== 0 || p.type === 'k')) return false;
     this.release(side);
-    this.pay(side, 'control');
-    // солдат приходит со своим ружьём
-    const weapon = p.type === 's' ? 'rifle' : null;
+    if (!free) this.pay(side, 'control');
+    this.freePick[side] = false;
+    if (foreign) {
+      if (this.control[p.side]?.id === p.id) this.release(p.side);
+      p.masked = { owner: p.side, left: HIDDEN.life };
+      p.side = side;
+    }
+    // солдат приходит со своим ружьём; остальным иногда везёт с оружием
+    const weapon = p.type === 's' ? 'rifle' : this.random() < ARM.chance ? ARM.weapons[Math.floor(this.random() * ARM.weapons.length)] : null;
     this.control[side] = { id: p.id, weapon, ammo: weapon ? WEAPONS[weapon].ammo : 0, trigger: false, aimC: p.c, aimR: p.r + forward(side), reload: 0, dx: 0, dy: 0 };
     p.wait = 0;
     return true;
@@ -1017,6 +1080,7 @@ export class World {
     this.updateCrates(dt);
     this.updateMinefield(dt);
     if (!this.over) this.updateZones(dt);
+    this.updateMasks(dt);
     if (!this.over) this.updateRespawn(dt);
     if (!this.over && this.time >= this.rules.timeLimit) {
       const [a, b] = this.mode === 'domination' ? this.score : [this.king(0)?.hp ?? 0, this.king(1)?.hp ?? 0];
