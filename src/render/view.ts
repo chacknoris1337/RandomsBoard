@@ -412,6 +412,13 @@ export class View {
   }
   aim(x: number, y: number) { return this.point(x, y, AIM_HEIGHT); }
 
+  /** экранные координаты клетки (для подсказок обучения) */
+  project(c: number, r: number) {
+    const q = v(wx(c), 0.3, wz(r)).project(this.camera);
+    const box = this.renderer.domElement.getBoundingClientRect();
+    return { x: box.left + ((q.x + 1) / 2) * box.width, y: box.top + ((1 - q.y) / 2) * box.height, behind: q.z > 1 };
+  }
+
   /** своя техника под пальцем: сравниваем на экране, самолёт летит высоко над доской */
   vehicleAt(world: World, x: number, y: number): number | undefined {
     const box = this.renderer.domElement.getBoundingClientRect();

@@ -1,6 +1,6 @@
 import './style.css';
 import { StylePreview } from './render/preview';
-import { openTutorial, tutorialSeen, observe, tickTutorial, closeTutorial } from './ui/tutorial';
+import { openTutorial, tutorialSeen, observe, tickTutorial, closeTutorial, trainingNote } from './ui/tutorial';
 import { Overlay, TOUCH, View } from './render/view';
 import { MapId, mapAllowed, MAPS } from './sim/maps';
 import { Graphics, loadGraphics, PRESETS, saveGraphics } from './ui/settings';
@@ -69,6 +69,12 @@ function banner(text: string) {
 
 // ───────────── кнопки способностей, рация и оружие ─────────────
 
+/** метка для подсказок обучения: data-ability / data-weapon */
+function tagged(b: HTMLButtonElement, key: 'ability' | 'weapon', id: string) {
+  b.dataset[key] = id;
+  return b;
+}
+
 function makeButton(parent: string, icon: string, key: string, name: string, cost: string, title: string, onclick: () => void) {
   const b = document.createElement('button');
   b.className = 'ability';
@@ -83,15 +89,16 @@ const main = ABILITIES.filter((a) => !a.radio);
 const calls = ABILITIES.filter((a) => a.radio);
 const buttons = new Map<AbilityId, HTMLButtonElement>();
 for (const [i, a] of main.entries())
-  buttons.set(a.id, makeButton('abilities', a.icon, String(i + 1), a.name, String(a.cost), a.desc, () => choose(a.id)));
+  buttons.set(a.id, tagged(makeButton('abilities', a.icon, String(i + 1), a.name, String(a.cost), a.desc, () => choose(a.id)), 'ability', a.id));
 const radioButton = makeButton('abilities', '📻', String(main.length + 1), 'Рация', 'вызов', 'Вызвать самолёт или танк', toggleRadio);
-for (const [i, a] of calls.entries()) buttons.set(a.id, makeButton('radio-items', a.icon, String(i + 1), a.name, String(a.cost), a.desc, () => choose(a.id)));
+radioButton.dataset.radio = '1';
+for (const [i, a] of calls.entries()) buttons.set(a.id, tagged(makeButton('radio-items', a.icon, String(i + 1), a.name, String(a.cost), a.desc, () => choose(a.id)), 'ability', a.id));
 
 const WEAPON_IDS = Object.keys(WEAPONS) as WeaponId[];
 const WEAPON_KEYS = ['8', '9', '0', '-', '='];
 const weaponButtons = WEAPON_IDS.map((id, i) => {
   const w = WEAPONS[id];
-  return makeButton('weapon-items', w.icon, WEAPON_KEYS[i], w.name, String(w.cost), w.desc, () => arm(id));
+  return tagged(makeButton('weapon-items', w.icon, WEAPON_KEYS[i], w.name, String(w.cost), w.desc, () => arm(id)), 'weapon', id);
 });
 
 $('tab-orders').onclick = () => { ordersOpen = !ordersOpen; if (!ordersOpen) radioOpen = false; };
@@ -194,6 +201,7 @@ function pickPiece(id: number) {
     armWish = null;
     pending = null;
     if (!world.armPiece(0, id, w)) return say('Не удалось выдать оружие');
+    if (training) trainingNote('ally');
     play('buy');
     return say(`Выдано: ${WEAPONS[w].icon} ${WEAPONS[w].name} — ${PIECES[p.type].name.toLowerCase()}`);
   }
@@ -750,6 +758,7 @@ function start() {
   view.setDemo(false);
   view.resize();
   world = training ? new World(Math.random, true, 'classic', 'random') : new World(Math.random, true, mode, map);
+  if (training) world.drill();
   bot = new Bot(world, 1, graphics.level, TOUCH, loadSkill());
   view.reset();
   pending = null;
@@ -952,7 +961,8 @@ let statusHtml = '';
 
 function hud() {
   // уже сидим на фигуре — меню выбора не нужно
-  if (pending === 'control' && world.control[0]) pending = null;
+  // выбор союзника для оружия идёт поверх управления — его не сбрасываем
+  if (pending === 'control' && world.control[0] && !armWish) pending = null;
   if (!pending) armWish = null;
   $('points').textContent = String(Math.floor(world.points[0]));
   $('botpoints').textContent = String(Math.floor(world.points[1]));
@@ -1157,7 +1167,7 @@ view.renderer.setAnimationLoop((now) => {
     acc += dt;
     for (; acc >= STEP; acc -= STEP) {
       if (training) {
-        world.points[0] = Math.max(world.points[0], 150);
+        world.points[0] = Math.max(world.points[0], 600);
       } else {
         bot.update(STEP);
         if (bot.adaptive) saveSkill(bot.skill);
@@ -1172,10 +1182,17 @@ view.renderer.setAnimationLoop((now) => {
   view.update(world, overlay(), paused ? 0 : dt);
 });
 
+// для проверок в режиме разработки: доступ к миру и виду (в сборке не попадает)
+if (import.meta.env.DEV) (window as unknown as { game: unknown }).game = { get world() { return world; }, view };
 paintSettings();
 showMenu();
 // первый запуск: предлагаем обучение; потом его можно открыть из меню
-const TRAINING_HOOKS = { begin: startTraining, exit: showMenu };
+const TRAINING_HOOKS = {
+  begin: startTraining,
+  exit: showMenu,
+  play: () => { training = false; closeTutorial(); start(); },
+  project: (c: number, r: number) => view.project(c, r),
+};
 document.querySelectorAll<HTMLButtonElement>('[data-tutorial]').forEach((b) => (b.onclick = () => openTutorial(TRAINING_HOOKS)));
 if (!tutorialSeen()) openTutorial(TRAINING_HOOKS);
 // для отладки и автотестов в браузере

@@ -150,6 +150,9 @@ export class World {
   /** радиус взрыва с учётом размера доски */
   blast(radius: number) { return this.small && radius > 1.6 ? radius * SMALL.blast : radius; }
 
+  /** спокойная тренировка: без автодвижения и стрельбы фигур, без лимита времени */
+  calm = false;
+
   constructor(public random: () => number = Math.random, setup = true, public mode: ModeId = 'classic', public map: MapId = 'random') {
     const rules = MODES[mode];
     if (!mapAllowed(map, mode)) this.map = 'random';
@@ -176,6 +179,22 @@ export class World {
     }
     for (const p of this.pieces) this.rollArm(p);
     for (let i = 0; i < (this.small ? SMALL.crates : CRATES.count) * rules.regiments; i++) this.spawnCrate();
+  }
+
+  /** спокойная тренировка: убрать вражескую армию (короля оставить как цель), а свои фигуры стоят, пока ими не управляют */
+  drill() {
+    this.calm = true;
+    // на своей половине камней нет, чтобы первые ходы и выстрелы не упирались в завалы
+    for (let r = 0; r < SIZE / 2; r++) for (let c = 0; c < SIZE; c++) this.grid.rocks[idx(c, r)] = 0;
+    for (const p of this.pieces) {
+      if (!p.alive || p.side !== 1 || p.type === 'k') continue;
+      p.alive = false;
+      if (this.grid[idx(p.c, p.r)] === p) this.grid[idx(p.c, p.r)] = null;
+    }
+    this.pieces = this.pieces.filter((p) => p.alive);
+    // мишени для первых выстрелов: неподвижные вражеские пешки в досягаемости от стартовой линии
+    // колонки левее и правее стартовой линии, чтобы не перекрывать прямые ходы своих пешек
+    for (const c of [4, 9, 22, 27]) if (!this.at(c, 6)) this.add('p', 1, c, 6);
   }
 
   // ───────────── сапёр ─────────────
@@ -1109,7 +1128,7 @@ export class World {
     this.updateMasks(dt);
     this.updateArmed(dt);
     if (!this.over) this.updateRespawn(dt);
-    if (!this.over && this.time >= this.rules.timeLimit) {
+    if (!this.calm && !this.over && this.time >= this.rules.timeLimit) {
       const [a, b] = this.mode === 'domination' ? this.score : [this.king(0)?.hp ?? 0, this.king(1)?.hp ?? 0];
       this.over = { winner: a === b ? null : a > b ? 0 : 1 };
     }
@@ -1128,6 +1147,7 @@ export class World {
       if (!p.alive) continue;
       p.wait -= dt;
       if (p.wait > 0 || this.control[p.side]?.id === p.id) continue;
+      if (this.calm) continue;
       const m = chooseAutoMove(this, p);
       // передышку назначает сам ход; если ходить некуда — заглянем позже
       if (!m || !this.movePiece(p, m)) p.wait = 0.6 + this.random() * 0.8;
@@ -1150,7 +1170,7 @@ export class World {
   private updateArmed(dt: number) {
     for (const p of [...this.pieces]) {
       const arm = p.arm;
-      if (!p.alive || !arm || this.over || this.control[p.side]?.id === p.id) continue;
+      if (!p.alive || !arm || this.over || this.calm || this.control[p.side]?.id === p.id) continue;
       const foe: Side = p.side === 0 ? 1 : 0;
       const from = this.pos(p);
       const range = this.armRange(arm.weapon);
