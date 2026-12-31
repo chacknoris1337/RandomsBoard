@@ -123,9 +123,9 @@ function armAlly(id: WeaponId) {
 
 function arm(id: WeaponId) {
   if (!running || paused || world.over || startHold) return;
-  // без своей фигуры или для техники оружие уходит союзнику
+  // без своей фигуры, за технику или за вооружённую фигуру оружие уходит союзнику
   const ctl = world.control[0];
-  if (allyArm || !ctl || ctl.vehicle) return armAlly(id);
+  if (allyArm || !ctl || ctl.vehicle || ctl.weapon) return armAlly(id);
   if (!world.arm(0, id)) return say(`Нужно ${WEAPONS[id].cost} очков`);
   // недоигранный выстрел не должен сразу бросить новую гранату
   tapFire = 0;
@@ -962,7 +962,8 @@ let statusHtml = '';
 function hud() {
   // уже сидим на фигуре — меню выбора не нужно
   // выбор союзника для оружия идёт поверх управления — его не сбрасываем
-  if (pending === 'control' && world.control[0] && !armWish) pending = null;
+  // реинкарнация за очки идёт поверх управления; сбрасываем только бесплатный выбор или недоступную реинкарнацию
+  if (pending === 'control' && world.control[0] && !armWish && (world.freePick[0] || !world.canUse(0, 'control'))) pending = null;
   if (!pending) armWish = null;
   $('points').textContent = String(Math.floor(world.points[0]));
   $('botpoints').textContent = String(Math.floor(world.points[1]));
